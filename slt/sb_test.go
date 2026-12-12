@@ -64,7 +64,7 @@ func TestRun(t *testing.T) {
 					"--allowedTools", "Glob", "--allowedTools", "Grep", "--allowedTools", "Bash"),
 				claude.MockRanInWorktree("claude"),
 				claude.MockNotCalled("codex"),
-				claude.StdoutContains("Writing the note", "[tool] Write", "tests=passed"),
+				claude.StdoutContains("Writing the note", "[tool] Write", "status=ok", "tests=passed"),
 				claude.BranchHasFile("CLAUDE_MOCK.md"),
 				claude.RepoUntouched(),
 				claude.Outcome(func(o outcome) error {
@@ -114,15 +114,17 @@ func TestRun(t *testing.T) {
 			Cleaners: []grill.Cleaner{forced.Cleanup()},
 		},
 		{
-			Name:   "a failing agent is recorded, not hidden",
-			Stubs:  []grill.Stub{failing.Setup("MOCK_FAIL=1")},
-			Action: failing.Sb("run", "--test", "test -f CLAUDE_MOCK.md", "fix the bug in the note"),
+			Name:  "a failing agent fails the run even when the tests would pass",
+			Stubs: []grill.Stub{failing.Setup("MOCK_FAIL=1")},
+			// "true" passes on the untouched repo; a failed agent must not count as a pass.
+			Action: failing.Sb("run", "--test", "true", "fix the bug in the note"),
 			Assertions: []grill.Assertion{
-				grill.AssertOutput(0),
-				failing.StdoutContains("[error] mock claude failed", "tests=failed"),
+				grill.AssertOutput(1),
+				failing.StdoutContains("[error] mock claude failed", "status=agent-failed", "tests=not run"),
+				failing.StderrContains("the agent failed"),
 				failing.RepoUntouched(),
 				failing.Outcome(func(o outcome) error {
-					if o.AgentError == "" || o.TestsPass {
+					if o.AgentError == "" || o.TestsRan || o.TestsPass {
 						return fmt.Errorf("outcome %+v", o)
 					}
 					return nil
@@ -152,8 +154,9 @@ func TestRun(t *testing.T) {
 			Stubs:  []grill.Stub{badTest.Setup()},
 			Action: badTest.Sb("run", "--test", "exit 3", "fix the bug in the note"),
 			Assertions: []grill.Assertion{
-				grill.AssertOutput(0),
-				badTest.StdoutContains("tests=failed"),
+				grill.AssertOutput(1),
+				badTest.StdoutContains("status=tests-failed", "tests=failed"),
+				badTest.StderrContains("the tests failed"),
 				badTest.Outcome(func(o outcome) error {
 					if !o.TestsRan || o.TestsPass {
 						return fmt.Errorf("outcome %+v", o)

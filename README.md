@@ -91,6 +91,10 @@ then the diff and the test result, then you press `k` to keep the change or
 the agent). When the output is not a terminal, or with `--plain`, it prints
 plain lines and keeps the change.
 
+`sb run` exits with status 1 when the agent fails or the tests fail, so
+scripts and CI can tell. When the agent fails, the tests are skipped: they
+would run on whatever it left behind and could pass on an unchanged repo.
+
 Flags for `sb run`: `--agent`, `--test`, `--timeout` (default 20m), `--keep`
 (keep the `sb/<id>` branch in plain mode, default true), `--repo` (default
 `.`), `--plain`.

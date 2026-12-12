@@ -8,6 +8,7 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"flag"
 	"fmt"
 	"io"
@@ -123,8 +124,17 @@ func cmdRun(ctx context.Context, args []string) error {
 	if o.TestsRan {
 		tests = map[bool]string{true: "passed", false: "failed"}[o.TestsPass]
 	}
-	fmt.Printf("\nagent=%s tests=%s time=%s cost=$%.4f branch=%s\n",
-		o.Agent, tests, time.Duration(o.DurationMS)*time.Millisecond, o.CostUSD, res.Branch)
+	status := "ok"
+	if o.AgentError != "" {
+		status = "agent-failed"
+	} else if o.TestsRan && !o.TestsPass {
+		status = "tests-failed"
+	}
+	fmt.Printf("\nagent=%s status=%s tests=%s time=%s cost=$%.4f branch=%s\n",
+		o.Agent, status, tests, time.Duration(o.DurationMS)*time.Millisecond, o.CostUSD, res.Branch)
+	if f := res.Failure(); f != "" {
+		return errors.New(f) // exit 1, so scripts and CI see the failure
+	}
 	return nil
 }
 
@@ -150,7 +160,15 @@ func runTUI(parent context.Context, r *runner.Runner, opts runner.Options) error
 	}
 	fm := final.(tui.Model)
 	fmt.Print(fm.View())
-	return fm.Err()
+	if err := fm.Err(); err != nil {
+		return err
+	}
+	if res := fm.Result(); res != nil {
+		if f := res.Failure(); f != "" {
+			return errors.New(f)
+		}
+	}
+	return nil
 }
 
 func cmdEval(ctx context.Context, args []string) error {

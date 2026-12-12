@@ -59,7 +59,9 @@ func (m Model) status() string {
 	case review:
 		o := m.res.Outcome
 		badge := skipBadge.Render("no tests")
-		if o.TestsRan && o.TestsPass {
+		if o.AgentError != "" {
+			badge = failBadge.Render("agent failed")
+		} else if o.TestsRan && o.TestsPass {
 			badge = passBadge.Render("tests pass")
 		} else if o.TestsRan {
 			badge = failBadge.Render("tests fail")
@@ -69,7 +71,7 @@ func (m Model) status() string {
 			parts = append(parts, fmt.Sprintf("$%.4f", o.CostUSD))
 		}
 		if o.AgentError != "" {
-			parts = append(parts, errStyle.Render("agent error"))
+			parts = append(parts, errStyle.Render(truncate(o.AgentError, 60)))
 		}
 		return strings.Join(parts, " · ")
 	}

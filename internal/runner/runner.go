@@ -113,7 +113,12 @@ func (s *Session) Finish(ctx context.Context) (*Result, error) {
 	for range s.events { // drain anything the caller did not read
 	}
 	<-s.done
-	vr := verify.Run(ctx, s.wt.Path, s.opts.TestCommand)
+	// Only test a change the agent finished: if it failed, the tests would
+	// run on whatever it left (often the untouched repo) and could pass.
+	vr := verify.Result{Skipped: true}
+	if s.out.AgentError == "" {
+		vr = verify.Run(ctx, s.wt.Path, s.opts.TestCommand)
+	}
 	s.out.TestsRan, s.out.TestsPass = !vr.Skipped, vr.Passed
 	s.out.DurationMS = time.Since(s.start).Milliseconds()
 	diff, err := s.wt.Diff()
@@ -122,6 +127,18 @@ func (s *Session) Finish(ctx context.Context) (*Result, error) {
 	}
 	s.result = &Result{Outcome: s.out, Diff: diff, Branch: s.wt.Branch, Test: vr}
 	return s.result, nil
+}
+
+// Failure says why the run failed, or "" when it succeeded: the agent
+// finished and the tests passed (or there were no tests to run).
+func (r *Result) Failure() string {
+	switch o := r.Outcome; {
+	case o.AgentError != "":
+		return "the agent failed: " + o.AgentError
+	case o.TestsRan && !o.TestsPass:
+		return "the tests failed"
+	}
+	return ""
 }
 
 // Keep commits the change to its branch, records the outcome and removes the worktree.

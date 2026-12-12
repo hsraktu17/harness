@@ -126,6 +126,21 @@ func TestKeysIgnoredWhileRunning(t *testing.T) {
 	}
 }
 
+func TestReviewShowsAgentFailure(t *testing.T) {
+	m, fs := newModel(t)
+	fs.res.Outcome = store.Outcome{Agent: "fake", AgentError: "not signed in"}
+	fs.res.Diff = ""
+	m, cmd := step(t, m, agentDone{})
+	m, _ = step(t, m, cmd())
+	v := m.View()
+	if !strings.Contains(v, "agent failed") || !strings.Contains(v, "not signed in") {
+		t.Fatalf("review should show the agent failure:\n%s", v)
+	}
+	if strings.Contains(v, "tests pass") {
+		t.Fatalf("a failed agent must not show tests pass:\n%s", v)
+	}
+}
+
 func TestColorDiffKeepsText(t *testing.T) {
 	in := "diff --git a/x b/x\n@@ -1 +1 @@\n-old\n+new\n same"
 	out := colorDiff(in)

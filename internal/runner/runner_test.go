@@ -60,3 +60,44 @@ func TestRunWithFakeAgent(t *testing.T) {
 		t.Fatalf("want 1 saved outcome, got %d", len(saved))
 	}
 }
+
+func TestFailedAgentIsAFailureEvenIfTestsWouldPass(t *testing.T) {
+	repo := initRepo(t)
+	st := &store.JSONL{Path: filepath.Join(t.TempDir(), "o.jsonl")}
+	r := &Runner{Agents: agent.Registry(), Router: router.DefaultRules(), Store: st, Out: &bytes.Buffer{}}
+
+	// The fake agent fails on "fail"; "true" would pass on the untouched repo.
+	res, err := r.Run(context.Background(), Options{
+		Repo: repo, Prompt: "please fail", ForceAgent: "fake", TestCommand: "true", KeepBranch: false,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	o := res.Outcome
+	if o.AgentError == "" || o.TestsRan || o.TestsPass {
+		t.Fatalf("a failed agent must skip the tests: %+v", o)
+	}
+	if f := res.Failure(); !strings.HasPrefix(f, "the agent failed") {
+		t.Fatalf("Failure() = %q", f)
+	}
+	saved, _ := st.List()
+	if len(saved) != 1 || saved[0].AgentError == "" {
+		t.Fatalf("the failed run should still be recorded: %+v", saved)
+	}
+}
+
+func TestFailure(t *testing.T) {
+	for _, c := range []struct {
+		o    store.Outcome
+		want string
+	}{
+		{store.Outcome{}, ""},
+		{store.Outcome{TestsRan: true, TestsPass: true}, ""},
+		{store.Outcome{TestsRan: true}, "the tests failed"},
+		{store.Outcome{AgentError: "boom"}, "the agent failed: boom"},
+	} {
+		if got := (&Result{Outcome: c.o}).Failure(); got != c.want {
+			t.Errorf("%+v: got %q, want %q", c.o, got, c.want)
+		}
+	}
+}
