@@ -2,18 +2,22 @@
 //
 //	sb run [--agent claude|codex|fake] [--test "go test ./..."] "<task>"
 //	sb route "<task>"
+//	sb eval [--agents claude,codex] suite.json
 package main
 
 import (
 	"context"
+	"encoding/json"
 	"flag"
 	"fmt"
 	"os"
 	"os/signal"
+	"path/filepath"
 	"strings"
 	"time"
 
 	"github.com/hsraktu17/harness/internal/agent"
+	"github.com/hsraktu17/harness/internal/eval"
 	"github.com/hsraktu17/harness/internal/router"
 	"github.com/hsraktu17/harness/internal/runner"
 	"github.com/hsraktu17/harness/internal/store"
@@ -27,9 +31,10 @@ func usage() {
 Usage:
   sb run [flags] "<task>"   route the task, run the agent in a worktree, test it
   sb route "<task>"         print which agent would get the task and why
+  sb eval [flags] suite.json  run a task suite through each agent and score them
   sb version
 
-Run "sb run -h" for flags.
+Run "sb run -h" or "sb eval -h" for flags.
 `)
 }
 
@@ -47,6 +52,8 @@ func main() {
 		err = cmdRun(ctx, os.Args[2:])
 	case "route":
 		err = cmdRoute(os.Args[2:])
+	case "eval":
+		err = cmdEval(ctx, os.Args[2:])
 	case "version":
 		fmt.Println(version)
 	default:
@@ -107,5 +114,68 @@ func cmdRun(ctx context.Context, args []string) error {
 	}
 	fmt.Printf("\nagent=%s tests=%s time=%s cost=$%.4f branch=%s\n",
 		o.Agent, tests, time.Duration(o.DurationMS)*time.Millisecond, o.CostUSD, res.Branch)
+	return nil
+}
+
+func cmdEval(ctx context.Context, args []string) error {
+	fs := flag.NewFlagSet("eval", flag.ExitOnError)
+	agents := fs.String("agents", "claude,codex", "comma-separated agents to compare")
+	timeout := fs.Duration("timeout", 20*time.Minute, "stop each agent run after this long")
+	out := fs.String("out", "", "write the full report as JSON here (default ~/.switchboard/evals/)")
+	fs.Parse(args)
+	if fs.NArg() != 1 {
+		return fmt.Errorf("eval needs one suite file")
+	}
+
+	suite, err := eval.Load(fs.Arg(0))
+	if err != nil {
+		return err
+	}
+	home, err := os.UserHomeDir()
+	if err != nil {
+		return err
+	}
+	base := filepath.Join(home, ".switchboard")
+
+	names := strings.Split(*agents, ",")
+	fmt.Printf("suite %s: %d tasks x %d agents\n\n", suite.Name, len(suite.Tasks), len(names))
+	e := &eval.Runner{Registry: agent.Registry(), Router: router.DefaultRules()}
+	rep, err := e.Run(ctx, suite, eval.Options{
+		Agents:   names,
+		Timeout:  *timeout,
+		CacheDir: filepath.Join(base, "eval-repos"),
+		Progress: func(task, ag string, r eval.Run) {
+			status := "pass"
+			if !r.Passed {
+				status = "fail"
+			}
+			if r.AgentError != "" {
+				status += " (" + r.AgentError + ")"
+			}
+			fmt.Printf("  %-24s %-8s %s  %s\n", task, ag, status, time.Duration(r.DurationMS)*time.Millisecond)
+		},
+	})
+	if err != nil {
+		return err
+	}
+
+	fmt.Println()
+	rep.Summarize().Print(os.Stdout)
+
+	path := *out
+	if path == "" {
+		path = filepath.Join(base, "evals", fmt.Sprintf("%s-%s.json", suite.Name, rep.At.Format("20060102-150405")))
+	}
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+		return err
+	}
+	b, err := json.MarshalIndent(rep, "", "  ")
+	if err != nil {
+		return err
+	}
+	if err := os.WriteFile(path, b, 0o644); err != nil {
+		return err
+	}
+	fmt.Println("\nreport:", path)
 	return nil
 }

@@ -80,12 +80,22 @@ sb route "write tests for the refund handler"
 
 # Try it with no agent installed
 sb run --agent fake --test "test -f FAKE.md" "add a note"
+
+# Compare agents on a fixed task suite
+sb eval evals/smoke.json
 ```
 
 Flags for `sb run`: `--agent`, `--test`, `--timeout` (default 20m), `--keep`
 (keep the `sb/<id>` branch, default true), `--repo` (default `.`).
 
 Outcomes are appended to `~/.switchboard/outcomes.jsonl`.
+
+## Evals
+
+`sb eval suite.json` runs every task in a suite through each agent, in a fresh worktree
+at a pinned commit, and reports pass rate, time and cost per agent, plus how often the
+router picked an agent that passed. See [docs/evals.md](docs/evals.md) for the suite
+format.
 
 ## Layout
 
@@ -97,6 +107,7 @@ Outcomes are appended to `~/.switchboard/outcomes.jsonl`.
 | `internal/worktree` | One git worktree and branch per task |
 | `internal/verify` | Runs the repo's test command |
 | `internal/store` | Outcome log (JSON lines now, SQLite next) |
+| `internal/eval` | Runs a task suite through each agent and scores it |
 | `internal/runner` | Ties the stages together |
 
 ## Safety
@@ -113,7 +124,7 @@ Outcomes are appended to `~/.switchboard/outcomes.jsonl`.
 3. Write-then-review mode
 4. Race mode (both agents, keep the one whose tests pass)
 5. Learned router over your scored tasks
-6. Public benchmark: how often the router picks the winner
+6. Public benchmark suite for `sb eval`: how often the router picks the winner
 
 ## License
 

@@ -28,7 +28,10 @@ func git(dir string, args ...string) (string, error) {
 
 // Create adds a worktree for task id on a new branch sb/<id> from HEAD.
 // It lives in <repo>/.git/switchboard/<id> so it never shows up in the repo.
-func Create(repo, id string) (*Worktree, error) {
+func Create(repo, id string) (*Worktree, error) { return CreateAt(repo, id, "HEAD") }
+
+// CreateAt is Create starting from ref (a commit, tag or branch).
+func CreateAt(repo, id, ref string) (*Worktree, error) {
 	root, err := git(repo, "rev-parse", "--show-toplevel")
 	if err != nil {
 		return nil, err
@@ -38,7 +41,7 @@ func Create(repo, id string) (*Worktree, error) {
 		return nil, err
 	}
 	w := &Worktree{Repo: root, Path: filepath.Join(gitDir, "switchboard", id), Branch: "sb/" + id}
-	if _, err := git(root, "worktree", "add", "-b", w.Branch, w.Path, "HEAD"); err != nil {
+	if _, err := git(root, "worktree", "add", "-b", w.Branch, w.Path, ref); err != nil {
 		return nil, err
 	}
 	return w, nil

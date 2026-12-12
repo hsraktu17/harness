@@ -1,0 +1,21 @@
+{
+  "name": "smoke",
+  "tasks": [
+    {
+      "id": "write-note",
+      "repo": "..",
+      "commit": "HEAD",
+      "prompt": "add a note",
+      "test": "test -f FAKE.md",
+      "type": "docs"
+    },
+    {
+      "id": "build-still-passes",
+      "repo": "..",
+      "commit": "HEAD",
+      "prompt": "add a short comment to the README",
+      "test": "go build ./...",
+      "type": "docs"
+    }
+  ]
+}
