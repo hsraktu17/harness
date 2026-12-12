@@ -20,7 +20,7 @@ login files; it only starts the programs.
 
 ```mermaid
 flowchart LR
-    U([You: sb run &quot;task&quot;]) --> CLI[cmd/sb<br/>CLI]
+    U(["You: sb run 'task'"]) --> CLI[cmd/sb<br/>CLI]
     CLI --> R{internal/router<br/>pick agent + mode}
 
     subgraph Routing levels
@@ -32,7 +32,7 @@ flowchart LR
     end
     R --- L1
 
-    R -->|decision| WT[internal/worktree<br/>git worktree on sb/&lt;id&gt;]
+    R -->|decision| WT[internal/worktree<br/>git worktree on sb/#lt;id#gt;]
     WT --> A{internal/agent<br/>Agent interface}
     A -->|claude -p<br/>stream-json| CC[Claude Code CLI]
     A -->|codex exec<br/>--json| CX[Codex CLI]
