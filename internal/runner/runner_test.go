@@ -9,9 +9,9 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/hsraktu17/switchboard/internal/agent"
-	"github.com/hsraktu17/switchboard/internal/router"
-	"github.com/hsraktu17/switchboard/internal/store"
+	"github.com/hsraktu17/harness/internal/agent"
+	"github.com/hsraktu17/harness/internal/router"
+	"github.com/hsraktu17/harness/internal/store"
 )
 
 func initRepo(t *testing.T) string {

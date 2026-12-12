@@ -59,7 +59,7 @@ agent to pick next time.
 ## Install
 
 ```sh
-go install github.com/hsraktu17/switchboard/cmd/sb@latest
+go install github.com/hsraktu17/harness/cmd/sb@latest
 ```
 
 You also need the agents you want to use, already logged in:

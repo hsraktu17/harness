@@ -8,11 +8,11 @@ import (
 	"io"
 	"time"
 
-	"github.com/hsraktu17/switchboard/internal/agent"
-	"github.com/hsraktu17/switchboard/internal/router"
-	"github.com/hsraktu17/switchboard/internal/store"
-	"github.com/hsraktu17/switchboard/internal/verify"
-	"github.com/hsraktu17/switchboard/internal/worktree"
+	"github.com/hsraktu17/harness/internal/agent"
+	"github.com/hsraktu17/harness/internal/router"
+	"github.com/hsraktu17/harness/internal/store"
+	"github.com/hsraktu17/harness/internal/verify"
+	"github.com/hsraktu17/harness/internal/worktree"
 )
 
 // Options configure one run.
