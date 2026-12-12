@@ -20,7 +20,11 @@ func runCLI(ctx context.Context, task Task, dir, name string, args []string, par
 		ctx, cancel = context.WithTimeout(ctx, task.Timeout)
 	}
 
-	cmd := exec.CommandContext(ctx, name, args...)
+	bin, argv := name, args
+	if task.Sandbox != nil {
+		bin, argv = task.Sandbox.Command(name, args, dir)
+	}
+	cmd := exec.CommandContext(ctx, bin, argv...)
 	cmd.Dir = dir
 	// Ask the agent to stop gracefully before it is killed.
 	cmd.Cancel = func() error { return cmd.Process.Signal(syscall.SIGINT) }

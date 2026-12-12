@@ -174,21 +174,9 @@ func TestEval(t *testing.T) {
 	suite := func() string { return filepath.Join(e.root, "suite.json") }
 	report := func() string { return filepath.Join(e.root, "report.json") }
 
-	writeSuite := grill.StubFunc(func() error {
-		s := map[string]any{"name": "slt", "tasks": []map[string]string{
-			{"id": "claude-note", "repo": "repo", "prompt": "fix the bug in the note", "test": "test -f CLAUDE_MOCK.md"},
-			{"id": "codex-note", "repo": "repo", "prompt": "write tests for the note", "test": "test -f CODEX_MOCK.md"},
-		}}
-		b, err := json.Marshal(s)
-		if err != nil {
-			return err
-		}
-		return os.WriteFile(suite(), b, 0o644)
-	})
-
 	grill.Run(t, []grill.TestCase{{
 		Name:  "eval runs both agents on each task and scores the router",
-		Stubs: []grill.Stub{e.Setup(), writeSuite},
+		Stubs: []grill.Stub{e.Setup(), writeSuite(e)},
 		Action: func() interface{} {
 			return e.Sb("eval", "--agents", "claude,codex", "--out", report(), suite())()
 		},
@@ -242,4 +230,19 @@ func TestEval(t *testing.T) {
 		},
 		Cleaners: []grill.Cleaner{e.Cleanup()},
 	}})
+}
+
+// writeSuite is a Grill stub: a two-task suite next to e's repo.
+func writeSuite(e *env) grill.Stub {
+	return grill.StubFunc(func() error {
+		s := map[string]any{"name": "slt", "tasks": []map[string]string{
+			{"id": "claude-note", "repo": "repo", "prompt": "fix the bug in the note", "test": "test -f CLAUDE_MOCK.md"},
+			{"id": "codex-note", "repo": "repo", "prompt": "write tests for the note", "test": "test -f CODEX_MOCK.md"},
+		}}
+		b, err := json.Marshal(s)
+		if err != nil {
+			return err
+		}
+		return os.WriteFile(filepath.Join(e.root, "suite.json"), b, 0o644)
+	})
 }

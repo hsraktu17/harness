@@ -5,6 +5,8 @@ package agent
 import (
 	"context"
 	"time"
+
+	"github.com/hsraktu17/harness/internal/sandbox"
 )
 
 // EventKind says what an Event carries.
@@ -30,6 +32,9 @@ type Event struct {
 type Task struct {
 	Prompt  string
 	Timeout time.Duration
+	// Sandbox isolates the agent's CLI. Nil runs it directly. The in-process
+	// fake agent ignores it.
+	Sandbox sandbox.Sandbox
 }
 
 // Agent runs a task inside dir (a git worktree) and streams events.

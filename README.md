@@ -81,6 +81,9 @@ sb route "write tests for the refund handler"
 # Try it with no agent installed
 sb run --agent fake --test "test -f FAKE.md" "add a note"
 
+# Run the agent and the tests in a Docker container
+sb run --sandbox docker --test "go test ./..." "fix the flaky test in payments"
+
 # Compare agents on a fixed task suite
 sb eval evals/smoke.json
 ```
@@ -121,7 +124,41 @@ format.
 | `internal/eval` | Runs a task suite through each agent and scores it |
 | `internal/runner` | Ties the stages together as a session: start, events, finish, keep or drop |
 | `internal/tui` | Interactive view for `sb run` (Bubble Tea) |
+| `internal/sandbox` | Runs agents and tests in a Docker container (`--sandbox docker`) |
+| `sandbox/` | Dockerfile for the agent image |
 | `slt` | Service-level tests with [Grill](https://github.com/Swiggy/grill) and mock CLIs |
+
+## Isolation
+
+By default the agent runs on your machine, in its own git worktree. Add
+`--sandbox docker` to `sb run` or `sb eval` to run the agent and the test
+command in a throwaway container instead:
+
+```sh
+docker build -t switchboard-agent:latest sandbox/    # once
+sb run --sandbox docker --test "go test ./..." "fix the flaky test in payments"
+```
+
+Inside the container the agent sees only its worktree (read-write) and the
+repo's git data (read-only). Your home directory, SSH keys, cloud credentials,
+other repos and environment stay outside. It runs as your user, with all
+Linux capabilities dropped, `no-new-privileges`, a process limit, and `HOME`
+and `/tmp` on throwaway tmpfs mounts. Only these variables are passed in, and
+only when they are set: `ANTHROPIC_API_KEY`, `CLAUDE_CODE_OAUTH_TOKEN`,
+`OPENAI_API_KEY`, `CODEX_API_KEY`. `~/.codex` is mounted so Codex can use its
+login. The container keeps network access, because the agents need their APIs.
+
+Signing in inside the container:
+
+- **Claude Code:** on a Mac it keeps its login in the Keychain, which a
+  container can't read. Run `claude setup-token` once and
+  `export CLAUDE_CODE_OAUTH_TOKEN=...`, or set `ANTHROPIC_API_KEY`.
+- **Codex:** signing in once on your machine (`codex login`) is enough, since
+  `~/.codex` is mounted.
+
+`sandbox/Dockerfile` has Go, git, Claude Code and Codex. If your tests need
+another toolchain, build your own image on top of it and pass
+`--sandbox-image`.
 
 ## Testing
 
@@ -140,14 +177,16 @@ outcome log and `sb eval` without calling a model.
 
 CI runs four jobs on every push and pull request: build (with a `go mod tidy`
 check and `go vet`), lint, unit tests with the race detector and coverage,
-and the service-level tests plus a smoke eval.
+the service-level tests (including the Docker sandbox, with a mock image) plus a
+smoke eval, and a build of the real agent image.
 
 ## Safety
 
 - Agents only ever run inside a throwaway worktree, never your working branch.
 - Codex runs with `--sandbox workspace-write`; Claude Code gets a fixed list of allowed tools.
+- `--sandbox docker` runs the agent and the tests in a container that sees only the worktree (see Isolation).
 - Nothing is sent anywhere except to the agent CLIs you have installed.
-- CI uses the fake agent only. Never put your own logins in CI.
+- CI uses the fake agent and mock CLIs only. Never put your own logins in CI.
 
 ## Roadmap
 

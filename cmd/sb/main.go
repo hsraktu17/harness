@@ -25,6 +25,7 @@ import (
 	"github.com/hsraktu17/harness/internal/eval"
 	"github.com/hsraktu17/harness/internal/router"
 	"github.com/hsraktu17/harness/internal/runner"
+	"github.com/hsraktu17/harness/internal/sandbox"
 	"github.com/hsraktu17/harness/internal/store"
 	"github.com/hsraktu17/harness/internal/tui"
 )
@@ -89,9 +90,14 @@ func cmdRun(ctx context.Context, args []string) error {
 	keep := fs.Bool("keep", true, "keep the sb/<id> branch with the agent's changes")
 	repo := fs.String("repo", ".", "path to the git repo")
 	plain := fs.Bool("plain", false, "print plain lines instead of the interactive view")
+	sbox := sandboxFlags(fs)
 	_ = fs.Parse(args) // ExitOnError: Parse exits on a bad flag
 	if fs.NArg() == 0 {
 		return fmt.Errorf("run needs a task")
+	}
+	isolate, err := sbox()
+	if err != nil {
+		return err
 	}
 
 	path, err := store.DefaultPath()
@@ -106,7 +112,7 @@ func cmdRun(ctx context.Context, args []string) error {
 	}
 	opts := runner.Options{
 		Repo: *repo, Prompt: strings.Join(fs.Args(), " "), ForceAgent: *agentName,
-		TestCommand: *testCmd, Timeout: *timeout, KeepBranch: *keep,
+		TestCommand: *testCmd, Timeout: *timeout, KeepBranch: *keep, Sandbox: isolate,
 	}
 	if !*plain && isatty.IsTerminal(os.Stdout.Fd()) && isatty.IsTerminal(os.Stdin.Fd()) {
 		r.Out = io.Discard
@@ -136,6 +142,33 @@ func cmdRun(ctx context.Context, args []string) error {
 		return errors.New(f) // exit 1, so scripts and CI see the failure
 	}
 	return nil
+}
+
+// sandboxFlags adds --sandbox and --sandbox-image to fs and returns a
+// function that builds the chosen sandbox once flags are parsed.
+func sandboxFlags(fs *flag.FlagSet) func() (sandbox.Sandbox, error) {
+	kind := fs.String("sandbox", "none", "run the agent and tests isolated: none or docker")
+	image := fs.String("sandbox-image", sandbox.DefaultImage, "Docker image for --sandbox docker (build: docker build -t "+sandbox.DefaultImage+" sandbox/)")
+	return func() (sandbox.Sandbox, error) {
+		var mounts []string
+		if *kind == "docker" {
+			// Codex keeps its login in ~/.codex; Claude Code's comes from
+			// CLAUDE_CODE_OAUTH_TOKEN or ANTHROPIC_API_KEY instead.
+			if h, err := os.UserHomeDir(); err == nil {
+				if st, err := os.Stat(filepath.Join(h, ".codex")); err == nil && st.IsDir() {
+					mounts = append(mounts, filepath.Join(h, ".codex"))
+				}
+			}
+		}
+		sb, err := sandbox.New(*kind, *image, mounts)
+		if err != nil {
+			return nil, err
+		}
+		if _, none := sb.(sandbox.None); none {
+			return nil, nil
+		}
+		return sb, nil
+	}
 }
 
 // runTUI runs the task in the interactive view: live progress, then the
@@ -176,6 +209,7 @@ func cmdEval(ctx context.Context, args []string) error {
 	agents := fs.String("agents", "claude,codex", "comma-separated agents to compare")
 	timeout := fs.Duration("timeout", 20*time.Minute, "stop each agent run after this long")
 	out := fs.String("out", "", "write the full report as JSON here (default ~/.switchboard/evals/)")
+	sbox := sandboxFlags(fs)
 	_ = fs.Parse(args) // ExitOnError: Parse exits on a bad flag
 	if fs.NArg() != 1 {
 		return fmt.Errorf("eval needs one suite file")
@@ -194,7 +228,12 @@ func cmdEval(ctx context.Context, args []string) error {
 	names := strings.Split(*agents, ",")
 	fmt.Printf("suite %s: %d tasks x %d agents\n\n", suite.Name, len(suite.Tasks), len(names))
 	e := &eval.Runner{Registry: agent.Registry(), Router: router.DefaultRules()}
+	isolate, err := sbox()
+	if err != nil {
+		return err
+	}
 	rep, err := e.Run(ctx, suite, eval.Options{
+		Sandbox:  isolate,
 		Agents:   names,
 		Timeout:  *timeout,
 		CacheDir: filepath.Join(base, "eval-repos"),

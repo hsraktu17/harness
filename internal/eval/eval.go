@@ -27,6 +27,7 @@ import (
 
 	"github.com/hsraktu17/harness/internal/agent"
 	"github.com/hsraktu17/harness/internal/router"
+	"github.com/hsraktu17/harness/internal/sandbox"
 	"github.com/hsraktu17/harness/internal/verify"
 	"github.com/hsraktu17/harness/internal/worktree"
 )
@@ -138,6 +139,7 @@ type Options struct {
 	Timeout  time.Duration
 	CacheDir string // where git URLs are cloned
 	Progress func(task, agent string, r Run)
+	Sandbox  sandbox.Sandbox // nil runs agents and tests directly
 }
 
 // Runner runs suites.
@@ -166,7 +168,7 @@ func (e *Runner) Run(ctx context.Context, s *Suite, o Options) (*Report, error) 
 			if err := ctx.Err(); err != nil {
 				return rep, err
 			}
-			r, err := e.runOne(ctx, repo, t, name, fmt.Sprintf("eval-%s-%s-%s", stamp, t.ID, name), o.Timeout)
+			r, err := e.runOne(ctx, repo, t, name, fmt.Sprintf("eval-%s-%s-%s", stamp, t.ID, name), o.Timeout, o.Sandbox)
 			if err != nil {
 				return nil, fmt.Errorf("task %s, agent %s: %w", t.ID, name, err)
 			}
@@ -180,7 +182,7 @@ func (e *Runner) Run(ctx context.Context, s *Suite, o Options) (*Report, error) 
 	return rep, nil
 }
 
-func (e *Runner) runOne(ctx context.Context, repo string, t Task, name, id string, timeout time.Duration) (Run, error) {
+func (e *Runner) runOne(ctx context.Context, repo string, t Task, name, id string, timeout time.Duration, sb sandbox.Sandbox) (Run, error) {
 	wt, err := worktree.CreateAt(repo, id, t.Commit)
 	if err != nil {
 		return Run{}, err
@@ -189,7 +191,7 @@ func (e *Runner) runOne(ctx context.Context, repo string, t Task, name, id strin
 
 	r := Run{Task: t.ID, Agent: name}
 	start := time.Now()
-	events, err := e.Registry[name].Run(ctx, agent.Task{Prompt: t.Prompt, Timeout: timeout}, wt.Path)
+	events, err := e.Registry[name].Run(ctx, agent.Task{Prompt: t.Prompt, Timeout: timeout, Sandbox: sb}, wt.Path)
 	if err != nil {
 		r.AgentError = err.Error()
 	} else {
@@ -203,7 +205,7 @@ func (e *Runner) runOne(ctx context.Context, repo string, t Task, name, id strin
 		}
 	}
 	if r.AgentError == "" {
-		r.Passed = verify.Run(ctx, wt.Path, t.Test).Passed
+		r.Passed = verify.RunIn(ctx, sb, wt.Path, t.Test).Passed
 	}
 	r.DurationMS = time.Since(start).Milliseconds()
 	return r, nil

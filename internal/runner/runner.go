@@ -13,6 +13,7 @@ import (
 
 	"github.com/hsraktu17/harness/internal/agent"
 	"github.com/hsraktu17/harness/internal/router"
+	"github.com/hsraktu17/harness/internal/sandbox"
 	"github.com/hsraktu17/harness/internal/store"
 	"github.com/hsraktu17/harness/internal/verify"
 	"github.com/hsraktu17/harness/internal/worktree"
@@ -25,7 +26,8 @@ type Options struct {
 	ForceAgent  string // skip the router when set
 	TestCommand string
 	Timeout     time.Duration
-	KeepBranch  bool // used by Run: keep the change without asking
+	KeepBranch  bool            // used by Run: keep the change without asking
+	Sandbox     sandbox.Sandbox // nil runs the agent and tests directly
 }
 
 // Runner holds the pieces a run needs.
@@ -76,7 +78,7 @@ func (r *Runner) Start(ctx context.Context, o Options) (*Session, error) {
 		return nil, err
 	}
 	start := time.Now()
-	src, err := ag.Run(ctx, agent.Task{Prompt: o.Prompt, Timeout: o.Timeout}, wt.Path)
+	src, err := ag.Run(ctx, agent.Task{Prompt: o.Prompt, Timeout: o.Timeout, Sandbox: o.Sandbox}, wt.Path)
 	if err != nil {
 		_ = wt.Remove(false) // the agent never started; the start error matters more
 		return nil, err
@@ -117,7 +119,7 @@ func (s *Session) Finish(ctx context.Context) (*Result, error) {
 	// run on whatever it left (often the untouched repo) and could pass.
 	vr := verify.Result{Skipped: true}
 	if s.out.AgentError == "" {
-		vr = verify.Run(ctx, s.wt.Path, s.opts.TestCommand)
+		vr = verify.RunIn(ctx, s.opts.Sandbox, s.wt.Path, s.opts.TestCommand)
 	}
 	s.out.TestsRan, s.out.TestsPass = !vr.Skipped, vr.Passed
 	s.out.DurationMS = time.Since(s.start).Milliseconds()

@@ -1,8 +1,17 @@
 #!/bin/sh
 # Mock Claude Code CLI for service-level tests. It records how sb called it
 # and prints the same stream-json lines the real `claude -p` prints.
-printf '%s\n' "$@" > "$MOCK_DIR/claude.args"
-pwd > "$MOCK_DIR/claude.cwd"
+if [ -n "$MOCK_DIR" ] && [ -d "$MOCK_DIR" ]; then
+  printf '%s\n' "$@" > "$MOCK_DIR/claude.args"
+  pwd > "$MOCK_DIR/claude.cwd"
+fi
+# What can this agent see? The sandbox tests read this file back.
+{
+  if [ -e /tmp/sb-slt-host-secret ]; then echo "host-secret: visible"; else echo "host-secret: hidden"; fi
+  if [ -n "$ANTHROPIC_API_KEY" ]; then echo "api-key: passed"; else echo "api-key: missing"; fi
+  if [ -n "$SLT_OTHER_SECRET" ]; then echo "other-env: leaked"; else echo "other-env: hidden"; fi
+  if git rev-parse --is-inside-work-tree >/dev/null 2>&1; then echo "git: works"; else echo "git: broken"; fi
+} > SANDBOX_PROBE.txt
 echo '{"type":"system","subtype":"init","session_id":"mock"}'
 if [ "$MOCK_FAIL" = "1" ]; then
   echo '{"type":"result","subtype":"error_during_execution","is_error":true,"result":"mock claude failed","total_cost_usd":0.001}'

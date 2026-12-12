@@ -24,6 +24,9 @@ import (
 
 var sbBin string
 
+// hostSecret is read by the mock agents' probe (see testdata/claude).
+const hostSecret = "/tmp/sb-slt-host-secret"
+
 func TestMain(m *testing.M) {
 	dir, err := os.MkdirTemp("", "sb-slt-bin")
 	if err != nil {
@@ -36,8 +39,14 @@ func TestMain(m *testing.M) {
 		fmt.Fprintln(os.Stderr, "building sb:", err)
 		os.Exit(1)
 	}
+	// A file on the host that a sandboxed agent must not see.
+	if err := os.WriteFile(hostSecret, []byte("host only\n"), 0o600); err != nil {
+		fmt.Fprintln(os.Stderr, "writing the host secret:", err)
+		os.Exit(1)
+	}
 	code := m.Run()
 	_ = os.RemoveAll(dir)
+	_ = os.Remove(hostSecret)
 	os.Exit(code)
 }
 
@@ -282,5 +291,28 @@ func (e *env) Outcome(check func(o outcome) error) grill.Assertion {
 			return err
 		}
 		return check(o)
+	})
+}
+
+// BranchFileContains checks a file on the one sb/* branch holds each want.
+func (e *env) BranchFileContains(file string, want ...string) grill.Assertion {
+	return grill.AssertionFunc(func() error {
+		br, err := e.git("branch", "--list", "sb/*", "--format=%(refname:short)")
+		if err != nil {
+			return err
+		}
+		if br == "" {
+			return fmt.Errorf("no sb/* branch was kept")
+		}
+		body, err := e.git("show", br+":"+file)
+		if err != nil {
+			return err
+		}
+		for _, w := range want {
+			if !strings.Contains(body, w) {
+				return fmt.Errorf("%s on %s lacks %q:\n%s", file, br, w, body)
+			}
+		}
+		return nil
 	})
 }

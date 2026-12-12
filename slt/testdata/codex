@@ -1,8 +1,10 @@
 #!/bin/sh
 # Mock Codex CLI for service-level tests. It records how sb called it and
 # prints the same JSON lines the real `codex exec --json` prints.
-printf '%s\n' "$@" > "$MOCK_DIR/codex.args"
-pwd > "$MOCK_DIR/codex.cwd"
+if [ -n "$MOCK_DIR" ] && [ -d "$MOCK_DIR" ]; then
+  printf '%s\n' "$@" > "$MOCK_DIR/codex.args"
+  pwd > "$MOCK_DIR/codex.cwd"
+fi
 echo '{"type":"thread.started","thread_id":"mock"}'
 echo '{"type":"turn.started"}'
 if [ "$MOCK_FAIL" = "1" ]; then
