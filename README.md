@@ -85,8 +85,15 @@ sb run --agent fake --test "test -f FAKE.md" "add a note"
 sb eval evals/smoke.json
 ```
 
+In a terminal, `sb run` opens an interactive view: the agent's live progress,
+then the diff and the test result, then you press `k` to keep the change or
+`d` to drop it (`tab` switches between the log and the diff, `ctrl+c` stops
+the agent). When the output is not a terminal, or with `--plain`, it prints
+plain lines and keeps the change.
+
 Flags for `sb run`: `--agent`, `--test`, `--timeout` (default 20m), `--keep`
-(keep the `sb/<id>` branch, default true), `--repo` (default `.`).
+(keep the `sb/<id>` branch in plain mode, default true), `--repo` (default
+`.`), `--plain`.
 
 Outcomes are appended to `~/.switchboard/outcomes.jsonl`.
 
@@ -108,7 +115,28 @@ format.
 | `internal/verify` | Runs the repo's test command |
 | `internal/store` | Outcome log (JSON lines now, SQLite next) |
 | `internal/eval` | Runs a task suite through each agent and scores it |
-| `internal/runner` | Ties the stages together |
+| `internal/runner` | Ties the stages together as a session: start, events, finish, keep or drop |
+| `internal/tui` | Interactive view for `sb run` (Bubble Tea) |
+| `slt` | Service-level tests with [Grill](https://github.com/Swiggy/grill) and mock CLIs |
+
+## Testing
+
+```sh
+go test -race ./...                 # unit tests
+go test -tags slt ./slt/...         # service-level tests
+golangci-lint run                   # lint (config in .golangci.yml)
+```
+
+The service-level tests build the real `sb` binary and drive it from outside,
+using Swiggy's [Grill](https://github.com/Swiggy/grill) for stubs, actions,
+assertions and cleaners. Mock `claude` and `codex` programs
+(`slt/testdata`) sit on the `PATH` and print the same JSON streams the real
+CLIs print, so the tests cover the real adapters, routing, worktrees, the
+outcome log and `sb eval` without calling a model.
+
+CI runs four jobs on every push and pull request: build (with a `go mod tidy`
+check and `go vet`), lint, unit tests with the race detector and coverage,
+and the service-level tests plus a smoke eval.
 
 ## Safety
 

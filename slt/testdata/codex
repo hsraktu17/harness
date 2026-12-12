@@ -1,0 +1,16 @@
+#!/bin/sh
+# Mock Codex CLI for service-level tests. It records how sb called it and
+# prints the same JSON lines the real `codex exec --json` prints.
+printf '%s\n' "$@" > "$MOCK_DIR/codex.args"
+pwd > "$MOCK_DIR/codex.cwd"
+echo '{"type":"thread.started","thread_id":"mock"}'
+echo '{"type":"turn.started"}'
+if [ "$MOCK_FAIL" = "1" ]; then
+  echo '{"type":"turn.failed","error":{"message":"mock codex failed"}}'
+  exit 1
+fi
+echo "written by mock codex" > CODEX_MOCK.md
+echo '{"type":"item.completed","item":{"id":"1","type":"reasoning","text":"Planning the tests"}}'
+echo '{"type":"item.completed","item":{"id":"2","type":"command_execution","command":"touch CODEX_MOCK.md"}}'
+echo '{"type":"item.completed","item":{"id":"3","type":"agent_message","text":"Added the tests"}}'
+echo '{"type":"turn.completed","usage":{"input_tokens":10,"output_tokens":5}}'

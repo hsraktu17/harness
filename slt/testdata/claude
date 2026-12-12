@@ -1,0 +1,13 @@
+#!/bin/sh
+# Mock Claude Code CLI for service-level tests. It records how sb called it
+# and prints the same stream-json lines the real `claude -p` prints.
+printf '%s\n' "$@" > "$MOCK_DIR/claude.args"
+pwd > "$MOCK_DIR/claude.cwd"
+echo '{"type":"system","subtype":"init","session_id":"mock"}'
+if [ "$MOCK_FAIL" = "1" ]; then
+  echo '{"type":"result","subtype":"error_during_execution","is_error":true,"result":"mock claude failed","total_cost_usd":0.001}'
+  exit 1
+fi
+echo "written by mock claude" > CLAUDE_MOCK.md
+echo '{"type":"assistant","message":{"content":[{"type":"text","text":"Writing the note"},{"type":"tool_use","name":"Write"}]}}'
+echo '{"type":"result","subtype":"success","is_error":false,"result":"done","total_cost_usd":0.0123}'

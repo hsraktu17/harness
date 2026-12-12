@@ -2,6 +2,7 @@ package worktree
 
 import (
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -52,5 +53,38 @@ func TestCreateDiffRemove(t *testing.T) {
 	}
 	if _, err := os.Stat(w.Path); !os.IsNotExist(err) {
 		t.Fatalf("worktree still there: %v", err)
+	}
+}
+
+func TestCommitWithoutGitIdentity(t *testing.T) {
+	repo := t.TempDir()
+	run := func(dir string, args ...string) {
+		t.Helper()
+		cmd := exec.Command("git", args...)
+		cmd.Dir = dir
+		if out, err := cmd.CombinedOutput(); err != nil {
+			t.Fatalf("git %v: %v: %s", args, err, out)
+		}
+	}
+	run(repo, "init", "-q")
+	run(repo, "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "--allow-empty", "-m", "init")
+	// Hide every global and system git config so no identity is set.
+	t.Setenv("HOME", t.TempDir())
+	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
+	t.Setenv("GIT_CONFIG_NOSYSTEM", "1")
+	t.Setenv("GIT_CONFIG_GLOBAL", "/dev/null")
+
+	w, err := Create(repo, "noid")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(w.Path, "a.txt"), []byte("a"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := w.Commit("test"); err != nil {
+		t.Fatalf("commit without an identity: %v", err)
+	}
+	if err := w.Remove(true); err != nil {
+		t.Fatal(err)
 	}
 }

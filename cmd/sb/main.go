@@ -10,17 +10,22 @@ import (
 	"encoding/json"
 	"flag"
 	"fmt"
+	"io"
 	"os"
 	"os/signal"
 	"path/filepath"
 	"strings"
 	"time"
 
+	tea "github.com/charmbracelet/bubbletea"
+	"github.com/mattn/go-isatty"
+
 	"github.com/hsraktu17/harness/internal/agent"
 	"github.com/hsraktu17/harness/internal/eval"
 	"github.com/hsraktu17/harness/internal/router"
 	"github.com/hsraktu17/harness/internal/runner"
 	"github.com/hsraktu17/harness/internal/store"
+	"github.com/hsraktu17/harness/internal/tui"
 )
 
 var version = "dev"
@@ -82,7 +87,8 @@ func cmdRun(ctx context.Context, args []string) error {
 	timeout := fs.Duration("timeout", 20*time.Minute, "stop the agent after this long")
 	keep := fs.Bool("keep", true, "keep the sb/<id> branch with the agent's changes")
 	repo := fs.String("repo", ".", "path to the git repo")
-	fs.Parse(args)
+	plain := fs.Bool("plain", false, "print plain lines instead of the interactive view")
+	_ = fs.Parse(args) // ExitOnError: Parse exits on a bad flag
 	if fs.NArg() == 0 {
 		return fmt.Errorf("run needs a task")
 	}
@@ -97,10 +103,15 @@ func cmdRun(ctx context.Context, args []string) error {
 		Store:  &store.JSONL{Path: path},
 		Out:    os.Stdout,
 	}
-	res, err := r.Run(ctx, runner.Options{
+	opts := runner.Options{
 		Repo: *repo, Prompt: strings.Join(fs.Args(), " "), ForceAgent: *agentName,
 		TestCommand: *testCmd, Timeout: *timeout, KeepBranch: *keep,
-	})
+	}
+	if !*plain && isatty.IsTerminal(os.Stdout.Fd()) && isatty.IsTerminal(os.Stdin.Fd()) {
+		r.Out = io.Discard
+		return runTUI(ctx, r, opts)
+	}
+	res, err := r.Run(ctx, opts)
 	if err != nil {
 		return err
 	}
@@ -117,12 +128,37 @@ func cmdRun(ctx context.Context, args []string) error {
 	return nil
 }
 
+// runTUI runs the task in the interactive view: live progress, then the
+// diff and test result, then keep or drop.
+func runTUI(parent context.Context, r *runner.Runner, opts runner.Options) error {
+	ctx, cancel := context.WithCancel(parent)
+	defer cancel()
+	s, err := r.Start(ctx, opts)
+	if err != nil {
+		return err
+	}
+	m := tui.New(ctx, cancel, s, opts.Prompt, s.Decision.Agent, s.Decision.Reason)
+	final, err := tea.NewProgram(m, tea.WithAltScreen(), tea.WithContext(parent)).Run()
+	if err != nil {
+		// The view died (or the parent was cancelled): stop the agent and
+		// keep whatever it made, so nothing is lost.
+		cancel()
+		if _, ferr := s.Finish(context.Background()); ferr == nil {
+			_ = s.Keep()
+		}
+		return err
+	}
+	fm := final.(tui.Model)
+	fmt.Print(fm.View())
+	return fm.Err()
+}
+
 func cmdEval(ctx context.Context, args []string) error {
 	fs := flag.NewFlagSet("eval", flag.ExitOnError)
 	agents := fs.String("agents", "claude,codex", "comma-separated agents to compare")
 	timeout := fs.Duration("timeout", 20*time.Minute, "stop each agent run after this long")
 	out := fs.String("out", "", "write the full report as JSON here (default ~/.switchboard/evals/)")
-	fs.Parse(args)
+	_ = fs.Parse(args) // ExitOnError: Parse exits on a bad flag
 	if fs.NArg() != 1 {
 		return fmt.Errorf("eval needs one suite file")
 	}

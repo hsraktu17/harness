@@ -185,7 +185,7 @@ func (e *Runner) runOne(ctx context.Context, repo string, t Task, name, id strin
 	if err != nil {
 		return Run{}, err
 	}
-	defer wt.Remove(false)
+	defer func() { _ = wt.Remove(false) }() // best effort: a leftover worktree is harmless
 
 	r := Run{Task: t.ID, Agent: name}
 	start := time.Now()

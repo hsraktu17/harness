@@ -27,7 +27,9 @@ func initRepo(t *testing.T) string {
 	run("init", "-q", "-b", "main")
 	run("config", "user.email", "test@example.com")
 	run("config", "user.name", "test")
-	os.WriteFile(filepath.Join(dir, "README"), []byte("x\n"), 0o644)
+	if err := os.WriteFile(filepath.Join(dir, "README"), []byte("x\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
 	run("add", ".")
 	run("commit", "-q", "-m", "init")
 	return dir

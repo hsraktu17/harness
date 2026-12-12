@@ -1,0 +1,23 @@
+version: "2"
+
+run:
+  build-tags: [slt]
+
+linters:
+  default: standard # errcheck, govet, ineffassign, staticcheck, unused
+  enable:
+    - misspell
+    - unconvert
+    - bodyclose
+  settings:
+    errcheck:
+      # Printing progress to the terminal: a failed write there is not actionable.
+      exclude-functions:
+        - fmt.Fprint
+        - fmt.Fprintf
+        - fmt.Fprintln
+
+formatters:
+  enable:
+    - gofmt
+    - goimports

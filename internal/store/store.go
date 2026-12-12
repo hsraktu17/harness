@@ -59,8 +59,11 @@ func (s *JSONL) Save(o Outcome) error {
 	if err != nil {
 		return err
 	}
-	defer f.Close()
-	return json.NewEncoder(f).Encode(o)
+	if err := json.NewEncoder(f).Encode(o); err != nil {
+		_ = f.Close()
+		return err
+	}
+	return f.Close() // a failed close can lose the line, so report it
 }
 
 func (s *JSONL) List() ([]Outcome, error) {
@@ -71,7 +74,7 @@ func (s *JSONL) List() ([]Outcome, error) {
 	if err != nil {
 		return nil, err
 	}
-	defer f.Close()
+	defer func() { _ = f.Close() }() // read only
 	var out []Outcome
 	sc := bufio.NewScanner(f)
 	for sc.Scan() {

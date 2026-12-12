@@ -60,7 +60,13 @@ func (w *Worktree) Commit(msg string) error {
 	if _, err := git(w.Path, "add", "-A"); err != nil {
 		return err
 	}
-	_, err := git(w.Path, "commit", "-q", "--no-verify", "-m", msg)
+	args := []string{"commit", "-q", "--no-verify", "-m", msg}
+	// A fresh machine or CI runner may have no git identity. Fall back to a
+	// Switchboard one so a kept change is never lost over a missing setting.
+	if email, _ := git(w.Path, "config", "user.email"); email == "" {
+		args = append([]string{"-c", "user.name=Switchboard", "-c", "user.email=switchboard@localhost"}, args...)
+	}
+	_, err := git(w.Path, args...)
 	return err
 }
 

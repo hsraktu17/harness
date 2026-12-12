@@ -74,7 +74,7 @@ func (s Summary) Print(w io.Writer) {
 		fmt.Fprintf(tw, "%s\t%d/%d\t%s\t%s\t$%.4f\n", a.Agent, a.Passed, a.Total, pct(a.Passed, a.Total),
 			a.Duration.Round(time.Second), a.CostUSD)
 	}
-	tw.Flush()
+	_ = tw.Flush()
 	fmt.Fprintf(w, "\nsolved by at least one agent: %d/%d\n", s.Solvable, s.Tasks)
 	if s.RouterScored == 0 {
 		fmt.Fprintln(w, "router: not scored (its picks were not among the agents run)")

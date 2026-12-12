@@ -76,7 +76,9 @@ func TestEvalScoresAgentsAndRouter(t *testing.T) {
 
 func TestLoadValidates(t *testing.T) {
 	p := filepath.Join(t.TempDir(), "s.json")
-	os.WriteFile(p, []byte(`{"tasks":[{"id":"x","repo":"."}]}`), 0o644)
+	if err := os.WriteFile(p, []byte(`{"tasks":[{"id":"x","repo":"."}]}`), 0o644); err != nil {
+		t.Fatal(err)
+	}
 	if _, err := Load(p); err == nil {
 		t.Fatal("want error for task without prompt and test")
 	}

@@ -1,5 +1,8 @@
 // Package runner ties the stages together:
-// route -> worktree -> agent -> verify -> record.
+// route -> worktree -> agent -> verify -> decide -> record.
+//
+// Start begins a Session; a caller (the plain printer or the TUI) reads its
+// events, calls Finish to verify, then Keep or Drop to decide and record.
 package runner
 
 import (
@@ -22,7 +25,7 @@ type Options struct {
 	ForceAgent  string // skip the router when set
 	TestCommand string
 	Timeout     time.Duration
-	KeepBranch  bool
+	KeepBranch  bool // used by Run: keep the change without asking
 }
 
 // Runner holds the pieces a run needs.
@@ -38,12 +41,28 @@ type Result struct {
 	Outcome store.Outcome
 	Diff    string
 	Branch  string
+	Test    verify.Result
 }
 
-func (r *Runner) Run(ctx context.Context, o Options) (*Result, error) {
-	id := time.Now().UTC().Format("20060102-150405")
+// Session is one task in progress.
+type Session struct {
+	Decision router.Decision
+	Prompt   string
 
-	// 1-2. Read the task and route it.
+	r      *Runner
+	opts   Options
+	wt     *worktree.Worktree
+	start  time.Time
+	events chan agent.Event
+	done   chan struct{}
+	out    store.Outcome
+	result *Result
+	closed bool
+}
+
+// Start routes the task, creates its worktree and starts the agent.
+func (r *Runner) Start(ctx context.Context, o Options) (*Session, error) {
+	id := time.Now().UTC().Format("20060102-150405")
 	dec := r.Router.Route(o.Prompt)
 	if o.ForceAgent != "" {
 		dec = router.Decision{Agent: o.ForceAgent, Reason: "forced with --agent", Confidence: 1}
@@ -52,55 +71,116 @@ func (r *Runner) Run(ctx context.Context, o Options) (*Result, error) {
 	if !ok {
 		return nil, fmt.Errorf("unknown agent %q", dec.Agent)
 	}
-	fmt.Fprintf(r.Out, "-> %s (%s)\n", dec.Agent, dec.Reason)
-
-	// 3. Run the agent in its own worktree.
 	wt, err := worktree.Create(o.Repo, id)
 	if err != nil {
 		return nil, err
 	}
-	defer wt.Remove(o.KeepBranch)
-
 	start := time.Now()
-	events, err := ag.Run(ctx, agent.Task{Prompt: o.Prompt, Timeout: o.Timeout}, wt.Path)
+	src, err := ag.Run(ctx, agent.Task{Prompt: o.Prompt, Timeout: o.Timeout}, wt.Path)
+	if err != nil {
+		_ = wt.Remove(false) // the agent never started; the start error matters more
+		return nil, err
+	}
+	s := &Session{
+		Decision: dec, Prompt: o.Prompt, r: r, opts: o, wt: wt, start: start,
+		events: make(chan agent.Event, 64), done: make(chan struct{}),
+		out: store.Outcome{ID: id, At: start.UTC(), Prompt: o.Prompt, Agent: dec.Agent, Reason: dec.Reason},
+	}
+	go func() {
+		defer close(s.done)
+		defer close(s.events)
+		for ev := range src {
+			switch ev.Kind {
+			case agent.EventError:
+				s.out.AgentError = ev.Text
+			case agent.EventDone:
+				s.out.CostUSD += ev.CostUSD
+			}
+			s.events <- ev
+		}
+	}()
+	return s, nil
+}
+
+// Events streams the agent's events; it is closed when the agent exits.
+func (s *Session) Events() <-chan agent.Event { return s.events }
+
+// Branch is the branch that holds the change if it is kept.
+func (s *Session) Branch() string { return s.wt.Branch }
+
+// Finish waits for the agent, runs the tests and collects the diff.
+func (s *Session) Finish(ctx context.Context) (*Result, error) {
+	for range s.events { // drain anything the caller did not read
+	}
+	<-s.done
+	vr := verify.Run(ctx, s.wt.Path, s.opts.TestCommand)
+	s.out.TestsRan, s.out.TestsPass = !vr.Skipped, vr.Passed
+	s.out.DurationMS = time.Since(s.start).Milliseconds()
+	diff, err := s.wt.Diff()
 	if err != nil {
 		return nil, err
 	}
-	out := store.Outcome{ID: id, At: start.UTC(), Prompt: o.Prompt, Agent: dec.Agent, Reason: dec.Reason}
-	for ev := range events {
+	s.result = &Result{Outcome: s.out, Diff: diff, Branch: s.wt.Branch, Test: vr}
+	return s.result, nil
+}
+
+// Keep commits the change to its branch, records the outcome and removes the worktree.
+func (s *Session) Keep() error { return s.decide(true) }
+
+// Drop discards the change and its branch, records the outcome and removes the worktree.
+func (s *Session) Drop() error { return s.decide(false) }
+
+func (s *Session) decide(keep bool) error {
+	if s.closed {
+		return nil
+	}
+	if s.result == nil {
+		return fmt.Errorf("call Finish before deciding")
+	}
+	if keep && s.result.Diff != "" {
+		if err := s.wt.Commit("switchboard: " + s.out.Agent + ": " + s.Prompt); err != nil {
+			// Leave the worktree in place so the change can be saved by hand.
+			return fmt.Errorf("%w (the change is still in %s)", err, s.wt.Path)
+		}
+	}
+	s.closed = true
+	s.out.Kept = &keep
+	s.result.Outcome = s.out
+	if err := s.wt.Remove(keep); err != nil {
+		return err
+	}
+	if s.r.Store != nil {
+		return s.r.Store.Save(s.out)
+	}
+	return nil
+}
+
+// Run does a whole task without asking, printing plain progress lines to Out.
+func (r *Runner) Run(ctx context.Context, o Options) (*Result, error) {
+	s, err := r.Start(ctx, o)
+	if err != nil {
+		return nil, err
+	}
+	fmt.Fprintf(r.Out, "-> %s (%s)\n", s.Decision.Agent, s.Decision.Reason)
+	for ev := range s.Events() {
 		switch ev.Kind {
 		case agent.EventText:
 			fmt.Fprintf(r.Out, "   %s\n", ev.Text)
 		case agent.EventTool:
 			fmt.Fprintf(r.Out, "   [tool] %s\n", ev.Text)
 		case agent.EventError:
-			out.AgentError = ev.Text
 			fmt.Fprintf(r.Out, "   [error] %s\n", ev.Text)
-		case agent.EventDone:
-			out.CostUSD += ev.CostUSD
 		}
 	}
-
-	// 4. Verify with the repo's own tests.
-	vr := verify.Run(ctx, wt.Path, o.TestCommand)
-	out.TestsRan, out.TestsPass = !vr.Skipped, vr.Passed
-	out.DurationMS = time.Since(start).Milliseconds()
-
-	diff, err := wt.Diff()
-	if err != nil {
+	if _, err := s.Finish(ctx); err != nil {
+		// Finish failed, so there is no result to decide on; just clean up.
+		_ = s.wt.Remove(false)
 		return nil, err
 	}
-	if o.KeepBranch && diff != "" {
-		if err := wt.Commit("switchboard: " + dec.Agent + ": " + o.Prompt); err != nil {
-			return nil, err
-		}
+	if o.KeepBranch {
+		err = s.Keep()
+	} else {
+		err = s.Drop()
 	}
-
-	// 6. Record the outcome for the router to learn from.
-	if r.Store != nil {
-		if err := r.Store.Save(out); err != nil {
-			return nil, err
-		}
-	}
-	return &Result{Outcome: out, Diff: diff, Branch: wt.Branch}, nil
+	return s.result, err
 }
