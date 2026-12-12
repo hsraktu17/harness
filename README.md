@@ -1,0 +1,120 @@
+# Switchboard
+
+**One command, two coding agents.** Switchboard takes a coding task, decides whether
+Claude Code or Codex should do it, runs that agent in its own git worktree, checks the
+result with your repo's tests, and learns from every outcome which agent wins which kind
+of task.
+
+```sh
+sb run --test "go test ./..." "fix the flaky test in payments"
+```
+
+It drives the official CLIs (`claude -p` and `codex exec`), so it works with the Claude
+and ChatGPT plans you already have. Switchboard never reads, copies or forwards their
+login files; it only starts the programs.
+
+> Status: early. Weekend one of the plan: run either agent on a repo, in a worktree,
+> with tests and an outcome log. Rules-based routing only for now.
+
+## Architecture
+
+```mermaid
+flowchart LR
+    U([You: sb run &quot;task&quot;]) --> CLI[cmd/sb<br/>CLI]
+    CLI --> R{internal/router<br/>pick agent + mode}
+
+    subgraph Routing levels
+        direction TB
+        L1[1. Rules<br/>keywords, file types]
+        L2[2. Classifier<br/>free-tier model]
+        L3[3. Learned router<br/>nearest past tasks]
+        L3 -. falls back to .-> L2 -. falls back to .-> L1
+    end
+    R --- L1
+
+    R -->|decision| WT[internal/worktree<br/>git worktree on sb/&lt;id&gt;]
+    WT --> A{internal/agent<br/>Agent interface}
+    A -->|claude -p<br/>stream-json| CC[Claude Code CLI]
+    A -->|codex exec<br/>--json| CX[Codex CLI]
+    A -->|tests and CI| FK[Fake agent]
+    CC & CX & FK -->|edits files| WT
+
+    A -->|normalised events| V[internal/verify<br/>run repo tests]
+    V --> D[Diff + result<br/>keep or drop]
+    D --> U
+    V --> S[(internal/store<br/>outcome log)]
+    S -->|scores train| R
+```
+
+**How to read it.** A task enters through the `sb` CLI. The router picks an agent: today
+by keyword rules, later by a cheap classifier and then by a router learned from your own
+outcomes, each level falling back to the one below. Switchboard creates a fresh git
+worktree on an `sb/<id>` branch, and the chosen adapter starts the real CLI inside it,
+turning its JSON stream into one common event type. When the agent stops, the verifier
+runs your test command in the worktree. You see the diff and the test result, the
+changes stay on the `sb/<id>` branch, and the run (task, agent, reason, pass or fail,
+time, cost) is written to the outcome log. That log is what teaches the router which
+agent to pick next time.
+
+## Install
+
+```sh
+go install github.com/hsraktu17/switchboard/cmd/sb@latest
+```
+
+You also need the agents you want to use, already logged in:
+[Claude Code](https://code.claude.com/docs/en/headless) and
+[Codex CLI](https://learn.chatgpt.com/docs/non-interactive-mode).
+
+## Usage
+
+```sh
+# Let the router choose
+sb run --test "go test ./..." "fix the flaky test in payments"
+
+# Force an agent
+sb run --agent codex "review the order service for N+1 queries"
+
+# See the routing decision without running anything
+sb route "write tests for the refund handler"
+
+# Try it with no agent installed
+sb run --agent fake --test "test -f FAKE.md" "add a note"
+```
+
+Flags for `sb run`: `--agent`, `--test`, `--timeout` (default 20m), `--keep`
+(keep the `sb/<id>` branch, default true), `--repo` (default `.`).
+
+Outcomes are appended to `~/.switchboard/outcomes.jsonl`.
+
+## Layout
+
+| Path | What it does |
+| --- | --- |
+| `cmd/sb` | CLI entry point |
+| `internal/router` | Picks an agent; level 1 keyword rules |
+| `internal/agent` | `Agent` interface, Claude Code, Codex and fake adapters |
+| `internal/worktree` | One git worktree and branch per task |
+| `internal/verify` | Runs the repo's test command |
+| `internal/store` | Outcome log (JSON lines now, SQLite next) |
+| `internal/runner` | Ties the stages together |
+
+## Safety
+
+- Agents only ever run inside a throwaway worktree, never your working branch.
+- Codex runs with `--sandbox workspace-write`; Claude Code gets a fixed list of allowed tools.
+- Nothing is sent anywhere except to the agent CLIs you have installed.
+- CI uses the fake agent only. Never put your own logins in CI.
+
+## Roadmap
+
+1. Rules from `switchboard.yaml`, SQLite outcome log, fallback when an agent hits a limit, `sb stats`
+2. Classifier routing on a free-tier model
+3. Write-then-review mode
+4. Race mode (both agents, keep the one whose tests pass)
+5. Learned router over your scored tasks
+6. Public benchmark: how often the router picks the winner
+
+## License
+
+MIT

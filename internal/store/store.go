@@ -1,0 +1,85 @@
+// Package store keeps the outcome log that trains the router.
+//
+// Weekend one writes JSON lines to ~/.switchboard/outcomes.jsonl. Weekend two
+// moves this to SQLite behind the same Store interface.
+package store
+
+import (
+	"bufio"
+	"encoding/json"
+	"os"
+	"path/filepath"
+	"sync"
+	"time"
+)
+
+// Outcome is one scored run.
+type Outcome struct {
+	ID         string    `json:"id"`
+	At         time.Time `json:"at"`
+	Prompt     string    `json:"prompt"`
+	Agent      string    `json:"agent"`
+	Reason     string    `json:"reason"`
+	TestsRan   bool      `json:"tests_ran"`
+	TestsPass  bool      `json:"tests_pass"`
+	AgentError string    `json:"agent_error,omitempty"`
+	Kept       *bool     `json:"kept,omitempty"`
+	DurationMS int64     `json:"duration_ms"`
+	CostUSD    float64   `json:"cost_usd"`
+}
+
+// Store saves and lists outcomes.
+type Store interface {
+	Save(Outcome) error
+	List() ([]Outcome, error)
+}
+
+// JSONL is a Store backed by a JSON-lines file.
+type JSONL struct {
+	Path string
+	mu   sync.Mutex
+}
+
+// DefaultPath is ~/.switchboard/outcomes.jsonl.
+func DefaultPath() (string, error) {
+	home, err := os.UserHomeDir()
+	if err != nil {
+		return "", err
+	}
+	return filepath.Join(home, ".switchboard", "outcomes.jsonl"), nil
+}
+
+func (s *JSONL) Save(o Outcome) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if err := os.MkdirAll(filepath.Dir(s.Path), 0o755); err != nil {
+		return err
+	}
+	f, err := os.OpenFile(s.Path, os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o644)
+	if err != nil {
+		return err
+	}
+	defer f.Close()
+	return json.NewEncoder(f).Encode(o)
+}
+
+func (s *JSONL) List() ([]Outcome, error) {
+	f, err := os.Open(s.Path)
+	if os.IsNotExist(err) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	defer f.Close()
+	var out []Outcome
+	sc := bufio.NewScanner(f)
+	for sc.Scan() {
+		var o Outcome
+		if err := json.Unmarshal(sc.Bytes(), &o); err != nil {
+			return nil, err
+		}
+		out = append(out, o)
+	}
+	return out, sc.Err()
+}

@@ -1,0 +1,9 @@
+/sb
+/dist/
+*.test
+*.out
+coverage.*
+.switchboard/
+.DS_Store
+.idea/
+.vscode/
