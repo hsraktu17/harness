@@ -15,6 +15,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"os/exec"
 	"os/signal"
 	"path/filepath"
 	"sort"
@@ -211,6 +212,7 @@ func cmdTUI(ctx context.Context, args []string) error {
 		Router:   r.Router,
 		Store:    st,
 		Agents:   agentNames(r.Agents),
+		Missing:  missingCLIs(isolate != nil),
 		Defaults: runner.Options{Repo: abs, TestCommand: *testCmd, Timeout: *timeout, KeepBranch: true, Sandbox: isolate},
 		Version:  version,
 	})
@@ -222,6 +224,21 @@ func cmdTUI(ctx context.Context, args []string) error {
 		return nil // interrupted from outside
 	}
 	return err
+}
+
+// missingCLIs notes the agent CLIs that are not on PATH. In a sandbox the
+// CLIs live in the image, so nothing is checked.
+func missingCLIs(sandboxed bool) map[string]string {
+	missing := map[string]string{}
+	if sandboxed {
+		return missing
+	}
+	for _, name := range []string{"claude", "codex"} {
+		if _, err := exec.LookPath(name); err != nil {
+			missing[name] = "the " + name + " CLI is not on your PATH, so this run would fail; install it or pick another agent"
+		}
+	}
+	return missing
 }
 
 // agentNames lists the registry's agents, real ones first.

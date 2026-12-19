@@ -613,3 +613,23 @@ func TestAppFinishErrorAborts(t *testing.T) {
 		t.Fatalf("home should show the error:\n%s", h.a.View())
 	}
 }
+
+func TestHomeWarnsAboutMissingCLI(t *testing.T) {
+	h := newHome(Config{
+		Router:  router.DefaultRules(),
+		Agents:  []string{"claude", "codex", "fake"},
+		Missing: map[string]string{"codex": "the codex CLI is not on your PATH"},
+	}).SetSize(120, 40)
+	h.prompt.SetValue("review the payments code") // routes to codex
+	if !strings.Contains(h.View(), "codex CLI is not on your PATH") {
+		t.Fatalf("home should warn that codex is missing:\n%s", h.View())
+	}
+	h.prompt.SetValue("fix the bug") // routes to claude
+	if strings.Contains(h.View(), "not on your PATH") {
+		t.Fatalf("no warning for an installed agent:\n%s", h.View())
+	}
+	h = h.pick("codex")
+	if !strings.Contains(h.View(), "codex CLI is not on your PATH") {
+		t.Fatalf("a forced missing agent should warn:\n%s", h.View())
+	}
+}

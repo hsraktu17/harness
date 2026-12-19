@@ -17,11 +17,14 @@ type StartFunc func(ctx context.Context, o runner.Options) (Session, router.Deci
 
 // Config is what the App needs from sb.
 type Config struct {
-	Ctx      context.Context
-	Start    StartFunc
-	Router   router.Rules
-	Store    store.Store // nil hides the history
-	Agents   []string    // names the agent picker offers after "auto"
+	Ctx    context.Context
+	Start  StartFunc
+	Router router.Rules
+	Store  store.Store // nil hides the history
+	Agents []string    // names the agent picker offers after "auto"
+	// Missing names agents whose CLI was not found, with a short note; the
+	// home screen warns before a run that would fail at once.
+	Missing  map[string]string
 	Defaults runner.Options
 	Version  string
 }

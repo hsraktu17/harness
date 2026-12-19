@@ -222,7 +222,11 @@ func (h homeModel) View() string {
 	}
 	b.WriteString(sectionHead.Render("Task") + "\n")
 	b.WriteString(box.Render(h.prompt.View()) + "\n")
-	b.WriteString(h.routeLine(w) + "\n\n")
+	b.WriteString(h.routeLine(w) + "\n")
+	if warn := h.missingLine(); warn != "" {
+		b.WriteString(warnStyle.Render(truncate(warn, w)) + "\n")
+	}
+	b.WriteString("\n")
 
 	b.WriteString(h.agentLine() + "\n")
 	b.WriteString(h.testLine() + "\n")
@@ -258,6 +262,25 @@ func (h homeModel) routeLine(w int) string {
 	return routeStyle.Render("→ "+d.Agent) + mutedStyle.Render(truncate(fmt.Sprintf(" · %s · confidence %.1f", d.Reason, d.Confidence), w-len(d.Agent)-3))
 }
 
+// target is the agent the task would go to now: the pick, or the router's.
+func (h homeModel) target() string {
+	if forced := h.Agent(); forced != "" {
+		return forced
+	}
+	if p := strings.TrimSpace(h.prompt.Value()); p != "" {
+		return h.cfg.Router.Route(p).Agent
+	}
+	return ""
+}
+
+func (h homeModel) missingLine() string {
+	a := h.target()
+	if note, ok := h.cfg.Missing[a]; ok && a != "" {
+		return "! " + note
+	}
+	return ""
+}
+
 func (h homeModel) agentLine() string {
 	label := labelStyle.Render("Agent")
 	if h.focus == agentField {
@@ -265,9 +288,13 @@ func (h homeModel) agentLine() string {
 	}
 	opts := make([]string, len(h.agents))
 	for i, a := range h.agents {
-		if i == h.agentIdx {
+		_, missing := h.cfg.Missing[a]
+		switch {
+		case i == h.agentIdx:
 			opts[i] = pickOn.Render(a)
-		} else {
+		case missing:
+			opts[i] = pickOff.Inherit(mutedStyle).Strikethrough(true).Render(a)
+		default:
 			opts[i] = pickOff.Render(a)
 		}
 	}
