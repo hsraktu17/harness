@@ -66,9 +66,58 @@ You also need the agents you want to use, already logged in:
 [Claude Code](https://code.claude.com/docs/en/headless) and
 [Codex CLI](https://learn.chatgpt.com/docs/non-interactive-mode).
 
+## Interactive TUI
+
+Run plain `sb` in a terminal (or `sb tui`) for a full-screen app:
+
+```sh
+sb tui [--repo DIR] [--test CMD] [--timeout D] [--sandbox docker]
+```
+
+`--test` fills the tests field for every task; you can still edit it per task.
+`sb tui` needs a terminal; in scripts use `sb run --plain`.
+
+**Home.** Type the task. Below it, a live preview shows which agent the router
+would pick and why. Pick an agent yourself (`auto`, `claude`, `codex` or
+`fake`; `auto` leaves it to the router) and set the test command, then press
+`enter` to run. The last few runs are listed at the bottom.
+
+| Key | Action |
+| --- | --- |
+| `enter` | run the task |
+| `alt+enter` or `ctrl+j` | new line in the task |
+| `tab` / `shift+tab` | next / previous field |
+| `ctrl+n` | next agent (`←→` when the agent field has focus) |
+| `ctrl+r` | run history |
+| `ctrl+c` | quit |
+
+**Run.** The agent's live progress, then the diff and the test result.
+
+| Key | Action |
+| --- | --- |
+| `k` | keep the change on its `sb/<id>` branch |
+| `d` | drop the change and the branch |
+| `tab` | switch between the log and the diff |
+| `ctrl+c` | stop the agent |
+| `q` | keep the change and go back home |
+
+**History** (`ctrl+r`). Every past run, with per-agent stats.
+
+| Key | Action |
+| --- | --- |
+| `↑↓` or `j`/`k` | move |
+| `a` | filter by agent |
+| `/` | filter by task text |
+| `enter` | show the run's details |
+| `r` | load the task on home to run it again |
+| `esc` | back |
+
 ## Usage
 
 ```sh
+# Open the interactive TUI (same as sb tui)
+sb
+
 # Let the router choose
 sb run --test "go test ./..." "fix the flaky test in payments"
 
@@ -123,7 +172,7 @@ format.
 | `internal/store` | Outcome log (JSON lines now, SQLite next) |
 | `internal/eval` | Runs a task suite through each agent and scores it |
 | `internal/runner` | Ties the stages together as a session: start, events, finish, keep or drop |
-| `internal/tui` | Interactive view for `sb run` (Bubble Tea) |
+| `internal/tui` | Interactive TUI for `sb`, `sb tui` and `sb run` (Bubble Tea) |
 | `internal/sandbox` | Runs agents and tests in a Docker container (`--sandbox docker`) |
 | `sandbox/` | Dockerfile for the agent image |
 | `slt` | Service-level tests with [Grill](https://github.com/Swiggy/grill) and mock CLIs |
