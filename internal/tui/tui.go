@@ -54,6 +54,8 @@ type Session interface {
 	Finish(ctx context.Context) (*runner.Result, error)
 	Keep() error
 	Drop() error
+	// Abort cleans up a run whose Finish failed, without recording it.
+	Abort() error
 	Branch() string
 }
 

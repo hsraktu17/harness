@@ -71,6 +71,7 @@ type App struct {
 	history  historyModel
 	outcomes []store.Outcome
 	starting bool
+	quitting bool // quit was asked for while a run was starting
 }
 
 // NewApp builds the App.
@@ -147,11 +148,20 @@ func (a App) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 
 	case runStartFailedMsg:
 		a.starting = false
+		if a.quitting {
+			return a, tea.Quit
+		}
 		a.home = a.home.SetNotice(errStyle.Render("could not start: " + msg.err.Error()))
 		return a, nil
 
 	case runStartedMsg:
 		a.starting = false
+		if a.quitting {
+			// Quit came while the run was starting: hand it to Stop, which
+			// stops the agent and keeps what it made.
+			a.session, a.cancel = msg.s, msg.cancel
+			return a, tea.Quit
+		}
 		m := New(msg.ctx, msg.cancel, msg.s, msg.prompt, msg.dec.Agent, msg.dec.Reason)
 		m.embedded = true
 		if a.width > 0 {
@@ -163,6 +173,10 @@ func (a App) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return a, m.Init()
 
 	case runClosedMsg:
+		if msg.err != nil && a.session != nil {
+			// Finish failed, so nothing can be kept or dropped: clean up.
+			_ = a.session.Abort()
+		}
 		if a.cancel != nil {
 			a.cancel()
 		}
@@ -189,6 +203,11 @@ func (a App) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 
 	case tea.KeyMsg:
 		if a.screen != runScreen && (msg.String() == "ctrl+c" || msg.String() == "ctrl+q") {
+			if a.starting {
+				a.quitting = true
+				a.home = a.home.SetNotice(warnStyle.Render("stopping the run that is starting..."))
+				return a, nil
+			}
 			return a, tea.Quit
 		}
 	}
