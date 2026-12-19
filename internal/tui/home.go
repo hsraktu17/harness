@@ -25,6 +25,9 @@ const (
 
 const autoAgent = "auto"
 
+// pickedReason is logged as the router's reason when the user picks the agent.
+const pickedReason = "picked in the TUI"
+
 // recentRows is how many past runs the home screen lists.
 const recentRows = 5
 
@@ -114,7 +117,9 @@ func (h homeModel) Fill(prompt, agentName string) homeModel {
 	return h.focusOn(promptField)
 }
 
+// pick selects agentName in the picker, or auto when it is not offered.
 func (h homeModel) pick(agentName string) homeModel {
+	h.agentIdx = 0
 	for i, a := range h.agents {
 		if a == agentName {
 			h.agentIdx = i
@@ -195,7 +200,7 @@ func (h homeModel) submit() (homeModel, tea.Cmd) {
 	o.Prompt = p
 	o.ForceAgent = h.Agent()
 	if o.ForceAgent != "" {
-		o.ForceReason = "picked in the TUI"
+		o.ForceReason = pickedReason
 	}
 	o.TestCommand = strings.TrimSpace(h.test.Value())
 	h.notice = ""

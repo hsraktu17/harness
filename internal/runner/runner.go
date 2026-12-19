@@ -20,6 +20,9 @@ import (
 	"github.com/hsraktu17/harness/internal/worktree"
 )
 
+// ForcedReason is the router reason logged when --agent picks the agent.
+const ForcedReason = "forced with --agent"
+
 // Options configure one run.
 type Options struct {
 	Repo        string
@@ -72,7 +75,7 @@ func (r *Runner) Start(ctx context.Context, o Options) (*Session, error) {
 	if o.ForceAgent != "" {
 		reason := o.ForceReason
 		if reason == "" {
-			reason = "forced with --agent"
+			reason = ForcedReason
 		}
 		dec = router.Decision{Agent: o.ForceAgent, Reason: reason, Confidence: 1}
 	}

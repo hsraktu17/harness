@@ -393,12 +393,15 @@ func TestHistoryDetailScroll(t *testing.T) {
 }
 
 func TestHistoryRerun(t *testing.T) {
-	h := newHistory(histOutcomes())
+	outs := histOutcomes()
+	outs[2].Reason = pickedReason // c2's agent was picked by hand; x2's by the router
+	h := newHistory(outs)
 	h, cmd := histPress(t, h, "j", "r")
 	if cmd == nil {
 		t.Fatal("r gave no command")
 	}
-	if msg, ok := cmd().(rerunMsg); !ok || msg.Prompt != "add a readme section" || msg.Agent != "codex" {
+	// A router-picked run goes back to the router (auto), not forced.
+	if msg, ok := cmd().(rerunMsg); !ok || msg.Prompt != "add a readme section" || msg.Agent != "" {
 		t.Fatalf("r in list = %#v", cmd())
 	}
 	h, _ = histPress(t, h, "j", "enter")

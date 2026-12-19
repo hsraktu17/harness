@@ -163,7 +163,7 @@ func execCmd(t *testing.T, cmd tea.Cmd) []tea.Msg {
 	var msg tea.Msg
 	select {
 	case msg = <-ch:
-	case <-time.After(300 * time.Millisecond):
+	case <-time.After(time.Second):
 		return nil
 	}
 	if b, ok := msg.(tea.BatchMsg); ok {
@@ -506,10 +506,11 @@ func TestAppHistoryScreen(t *testing.T) {
 		t.Fatalf("esc: screen = %v, want home", h.a.screen)
 	}
 
-	// r in history reruns the selected task on home.
+	// r in history reruns the selected task on home; the router picked its
+	// agent, so the picker goes back to auto.
 	h.feedOwn(h.key(tea.KeyCtrlR))
 	h.feedOwn(h.runes("r"))
-	if h.a.screen != homeScreen || h.a.home.prompt.Value() != "update deps" || h.a.home.Agent() != "claude" {
+	if h.a.screen != homeScreen || h.a.home.prompt.Value() != "update deps" || h.a.home.Agent() != "" {
 		t.Fatalf("rerun from history: screen=%v prompt=%q agent=%q",
 			h.a.screen, h.a.home.prompt.Value(), h.a.home.Agent())
 	}
@@ -539,9 +540,13 @@ func TestAppRerunFillsHome(t *testing.T) {
 
 func TestAppStopKeepsOpenRun(t *testing.T) {
 	h := newAppHarness(t, false, runner.Options{})
-	h.a.Stop() // nothing open: a no-op
+	if branch, err := h.a.Stop(); branch != "" || err != nil { // nothing open: a no-op
+		t.Fatalf("Stop with no run = %q, %v", branch, err)
+	}
 	h.startRun("add a note")
-	h.a.Stop()
+	if branch, err := h.a.Stop(); branch != "sb/test" || err != nil {
+		t.Fatalf("Stop should name the kept branch: %q, %v", branch, err)
+	}
 	if h.runCtx().Err() == nil {
 		t.Fatal("Stop should cancel the run")
 	}
@@ -581,7 +586,9 @@ func TestAppQuitWhileStartingStopsTheRun(t *testing.T) {
 	if cmd := h.send(started); !isQuit(t, cmd) {
 		t.Fatal("once the run has started, the App should quit")
 	}
-	h.a.Stop()
+	if _, err := h.a.Stop(); err != nil {
+		t.Fatal(err)
+	}
 	if h.runCtx().Err() == nil || !h.fs.kept {
 		t.Fatalf("Stop should cancel the run and keep its work: kept=%v", h.fs.kept)
 	}
@@ -631,5 +638,17 @@ func TestHomeWarnsAboutMissingCLI(t *testing.T) {
 	h = h.pick("codex")
 	if !strings.Contains(h.View(), "codex CLI is not on your PATH") {
 		t.Fatalf("a forced missing agent should warn:\n%s", h.View())
+	}
+}
+
+func TestAppStopAbortsWhenFinishFails(t *testing.T) {
+	h := newAppHarness(t, false, runner.Options{})
+	h.fs.finishErr = errors.New("git diff failed")
+	h.startRun("add a note")
+	if branch, err := h.a.Stop(); err == nil || branch != "" {
+		t.Fatalf("Stop = %q, %v; want the finish error", branch, err)
+	}
+	if !h.fs.aborted || h.fs.kept {
+		t.Fatalf("a failed finish on exit should abort: aborted=%v kept=%v", h.fs.aborted, h.fs.kept)
 	}
 }

@@ -136,7 +136,7 @@ func (a App) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			a.home = a.home.SetNotice(errStyle.Render("history: " + msg.err.Error()))
 			return a, nil
 		}
-		a.outcomes = newestFirst(msg.outs)
+		a.outcomes = newestFirst(cleanOutcomes(msg.outs))
 		a.home = a.home.SetRecent(a.outcomes)
 		a.history = a.history.SetOutcomes(a.outcomes)
 		return a, nil
@@ -176,9 +176,11 @@ func (a App) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return a, m.Init()
 
 	case runClosedMsg:
-		if msg.err != nil && a.session != nil {
-			// Finish failed, so nothing can be kept or dropped: clean up.
-			_ = a.session.Abort()
+		var cleanup tea.Cmd
+		if s := a.session; msg.err != nil && s != nil {
+			// Finish failed, so nothing can be kept or dropped: remove the
+			// worktree as sb run does, off the UI goroutine.
+			cleanup = func() tea.Msg { _ = s.Abort(); return nil }
 		}
 		if a.cancel != nil {
 			a.cancel()
@@ -186,7 +188,7 @@ func (a App) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		a.run, a.session, a.cancel = nil, nil, nil
 		a.screen = homeScreen
 		a.home = a.home.SetNotice(closedNotice(msg)).Reset()
-		return a, tea.Batch(a.loadOutcomes(), a.home.Focus())
+		return a, tea.Batch(a.loadOutcomes(), a.home.Focus(), cleanup)
 
 	case showHistoryMsg:
 		if a.cfg.Store == nil {
@@ -250,14 +252,22 @@ func (a App) View() string {
 // Stop ends a run that is still open when the program exits early (an
 // interrupt, or the view dying): it stops the agent and keeps whatever the
 // agent made on its branch, so nothing is lost.
-func (a App) Stop() {
+//
+// It returns the branch that holds the kept work, or "" when there was no
+// open run or nothing could be kept.
+func (a App) Stop() (branch string, err error) {
 	if a.session == nil {
-		return
+		return "", nil
 	}
 	a.cancel()
-	if _, err := a.session.Finish(context.Background()); err == nil {
-		_ = a.session.Keep()
+	if _, err := a.session.Finish(context.Background()); err != nil {
+		_ = a.session.Abort()
+		return "", err
 	}
+	if err := a.session.Keep(); err != nil {
+		return "", err
+	}
+	return a.session.Branch(), nil
 }
 
 func closedNotice(m runClosedMsg) string {

@@ -9,7 +9,9 @@ import (
 
 	tea "github.com/charmbracelet/bubbletea"
 	"github.com/charmbracelet/lipgloss"
+	"github.com/charmbracelet/x/ansi"
 
+	"github.com/hsraktu17/harness/internal/runner"
 	"github.com/hsraktu17/harness/internal/store"
 )
 
@@ -170,8 +172,14 @@ func (h historyModel) detailKey(k tea.KeyMsg) (historyModel, tea.Cmd) {
 	return h, nil
 }
 
+// rerun loads o's task on home. The agent comes back only if someone picked
+// it by hand; a run the router sent goes back to the router.
 func rerun(o store.Outcome) tea.Cmd {
-	return func() tea.Msg { return rerunMsg{Prompt: o.Prompt, Agent: o.Agent} }
+	msg := rerunMsg{Prompt: o.Prompt}
+	if o.Reason == runner.ForcedReason || o.Reason == pickedReason {
+		msg.Agent = o.Agent
+	}
+	return func() tea.Msg { return msg }
 }
 
 // visible is the runs that pass the agent and text filters, newest first.
@@ -629,9 +637,9 @@ func wrapText(s string, w int) []string {
 					out = append(out, line)
 					line = ""
 				}
-				r := []rune(word)
-				out = append(out, string(r[:w]))
-				word = string(r[w:])
+				head := ansi.Truncate(word, w, "") // by display width, not runes
+				out = append(out, head)
+				word = word[len(head):]
 			}
 			switch {
 			case word == "":

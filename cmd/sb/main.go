@@ -218,7 +218,13 @@ func cmdTUI(ctx context.Context, args []string) error {
 	})
 	final, err := tea.NewProgram(app, tea.WithAltScreen(), tea.WithContext(ctx)).Run()
 	if a, ok := final.(tui.App); ok {
-		a.Stop() // a run still going when the TUI closes is stopped
+		// A run still going when the TUI closes is stopped; its work is kept.
+		branch, serr := a.Stop()
+		if serr != nil {
+			fmt.Fprintln(os.Stderr, "sb: stopping the open run:", serr)
+		} else if branch != "" {
+			fmt.Fprintf(os.Stderr, "sb: stopped the open run; its work is kept on branch %s\n", branch)
+		}
 	}
 	if errors.Is(err, tea.ErrProgramKilled) && ctx.Err() != nil {
 		return nil // interrupted from outside
