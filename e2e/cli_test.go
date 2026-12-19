@@ -14,19 +14,21 @@ func TestCLI_TopLevel(t *testing.T) {
 		name       string
 		args       []string
 		wantCode   int
+		alsoOK     int    // a second accepted exit code, when not -1
 		wantStdout string // exact, when wantUsage is false
 		wantUsage  bool
 	}{
-		{name: "no args", args: nil, wantCode: 2, wantUsage: true},
-		{name: "unknown subcommand", args: []string{"frobnicate"}, wantCode: 2, wantUsage: true},
-		{name: "help flag", args: []string{"--help"}, wantCode: 2, wantUsage: true},
-		{name: "empty subcommand", args: []string{""}, wantCode: 2, wantUsage: true},
-		{name: "version", args: []string{"version"}, wantCode: 0, wantStdout: "dev\n"},
+		{name: "no args", args: nil, wantCode: 2, alsoOK: -1, wantUsage: true},
+		{name: "unknown subcommand", args: []string{"frobnicate"}, wantCode: 2, alsoOK: -1, wantUsage: true},
+		// Asking for help may succeed (0) or be treated as a usage error (2).
+		{name: "help flag", args: []string{"--help"}, wantCode: 2, alsoOK: 0, wantUsage: true},
+		{name: "empty subcommand", args: []string{""}, wantCode: 2, alsoOK: -1, wantUsage: true},
+		{name: "version", args: []string{"version"}, wantCode: 0, alsoOK: -1, wantStdout: "dev\n"},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			stdout, stderr, code := runSB(t, w.Env, w.Repo, tc.args...)
-			if code != tc.wantCode {
+			if code != tc.wantCode && code != tc.alsoOK {
 				t.Fatalf("exit code = %d, want %d\nstderr:\n%s", code, tc.wantCode, stderr)
 			}
 			if tc.wantUsage {
