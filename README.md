@@ -199,4 +199,4 @@ smoke eval, and a build of the real agent image.
 
 ## License
 
-MIT
+Apache 2.0. See [LICENSE](LICENSE).
