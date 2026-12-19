@@ -614,3 +614,27 @@ func TestLLMReviewerWithFakeAgent(t *testing.T) {
 		t.Errorf("leftover worktrees:\n%s", out)
 	}
 }
+
+func TestParseTestJSONJoinsSplitLines(t *testing.T) {
+	// test2json cuts long lines into several output events.
+	line := `    x_test.go:1: FINDING {"id":"long","severity":"medium","title":"t","detail":"` + strings.Repeat("d", 5000) + `"}` + "\n"
+	var b strings.Builder
+	for i := 0; i < len(line); i += 4096 {
+		end := min(i+4096, len(line))
+		chunk, _ := json.Marshal(line[i:end])
+		b.WriteString(`{"Action":"output","Package":"p","Test":"TestLong","Output":` + string(chunk) + "}\n")
+	}
+	b.WriteString(`{"Action":"fail","Package":"p","Test":"TestLong"}` + "\n")
+	tr := parseTestJSON(b.String())
+	if len(tr.Findings) != 1 || tr.Findings[0].ID != "long" {
+		t.Fatalf("findings = %+v", tr.Findings)
+	}
+}
+
+func TestParseGosecDedupes(t *testing.T) {
+	out := `{"Issues":[{"severity":"MEDIUM","confidence":"HIGH","rule_id":"G204","details":"x","file":"/r/a.go","line":"3"},{"severity":"MEDIUM","confidence":"HIGH","rule_id":"G204","details":"x","file":"/r/a.go","line":"3"}]}`
+	fs, err := parseGosec(out, "/r")
+	if err != nil || len(fs) != 1 {
+		t.Fatalf("findings = %+v, %v", fs, err)
+	}
+}

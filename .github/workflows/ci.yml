@@ -4,6 +4,7 @@ on:
   push:
     branches: [main]
   pull_request:
+  workflow_dispatch:
 
 permissions:
   contents: read
@@ -12,26 +13,59 @@ concurrency:
   group: ci-${{ github.ref }}
   cancel-in-progress: true
 
+env:
+  # Pinned tool versions: bump them on purpose, not by surprise.
+  GOLANGCI_LINT_VERSION: v2.5.0
+  STATICCHECK_VERSION: v0.8.2
+  GOSEC_VERSION: v2.30.0
+  GOVULNCHECK_VERSION: v1.11.0
+  GITLEAKS_VERSION: v8.30.1
+  ACTIONLINT_VERSION: v1.7.12
+
 jobs:
   build:
-    name: Build
+    name: Build (Go ${{ matrix.go }})
     runs-on: ubuntu-latest
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        # The version go.mod promises, and the newest release.
+        go: [go.mod, stable]
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-go@v5
         with:
-          go-version-file: go.mod
-      - name: Modules are tidy
+          go-version: ${{ matrix.go != 'go.mod' && matrix.go || '' }}
+          go-version-file: ${{ matrix.go == 'go.mod' && 'go.mod' || '' }}
+      - name: Modules are verified and tidy
         run: |
+          go mod verify
           go mod tidy
           git diff --exit-code go.mod go.sum
-      - run: go build ./...
-      - run: go vet ./...
-      - run: go vet -tags slt ./...
+      - name: Formatting
+        run: |
+          unformatted="$(gofmt -l .)"
+          if [ -n "$unformatted" ]; then
+            echo "::error::these files need gofmt -w:"
+            echo "$unformatted"
+            exit 1
+          fi
+      - name: Build every package and tagged suite
+        run: |
+          go build ./...
+          go build -tags 'slt e2e pentest' ./...
+      - name: Vet
+        run: |
+          go vet ./...
+          go vet -tags 'slt e2e pentest' ./...
+      - name: Build the sb binary
+        run: go build -trimpath -o "$RUNNER_TEMP/sb" ./cmd/sb && "$RUNNER_TEMP/sb" version
 
   lint:
     name: Lint
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-go@v5
@@ -39,26 +73,58 @@ jobs:
           go-version-file: go.mod
       - uses: golangci/golangci-lint-action@v8
         with:
-          version: v2.5.0
+          version: ${{ env.GOLANGCI_LINT_VERSION }}
+      - name: Lint the workflows
+        run: go run github.com/rhysd/actionlint/cmd/actionlint@"$ACTIONLINT_VERSION"
 
   unit-tests:
-    name: Unit tests
-    runs-on: ubuntu-latest
+    name: Unit tests (${{ matrix.os }}, Go ${{ matrix.go }})
+    runs-on: ${{ matrix.os }}
     needs: build
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest]
+        go: [go.mod, stable]
+        exclude:
+          - os: macos-latest
+            go: go.mod
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-go@v5
         with:
-          go-version-file: go.mod
+          go-version: ${{ matrix.go != 'go.mod' && matrix.go || '' }}
+          go-version-file: ${{ matrix.go == 'go.mod' && 'go.mod' || '' }}
       - name: Unit tests with the race detector
-        run: go test -race -coverprofile=coverage.out ./...
+        run: go test -race -count=1 -covermode=atomic -coverprofile=coverage.out ./...
       - name: Coverage
-        run: go tool cover -func=coverage.out | tail -1
+        if: matrix.os == 'ubuntu-latest' && matrix.go == 'stable'
+        run: |
+          total="$(go tool cover -func=coverage.out | awk '/^total:/ {print $3}')"
+          echo "Total coverage: $total"
+          {
+            echo "### Unit test coverage: $total"
+            echo
+            echo '<details><summary>Per function</summary>'
+            echo
+            echo '```'
+            go tool cover -func=coverage.out
+            echo '```'
+            echo '</details>'
+          } >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v4
+        if: matrix.os == 'ubuntu-latest' && matrix.go == 'stable'
+        with:
+          name: coverage
+          path: coverage.out
+          retention-days: 14
 
   slt:
     name: Service-level tests
     runs-on: ubuntu-latest
     needs: build
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-go@v5
@@ -69,10 +135,88 @@ jobs:
       - name: Smoke eval with the fake agent
         run: go run ./cmd/sb eval --agents fake --out "$RUNNER_TEMP/eval.json" evals/smoke.json
 
+  e2e:
+    name: End-to-end tests
+    runs-on: ubuntu-latest
+    needs: build
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version: stable
+      - name: Drive the sb binary (built with -race) through every command
+        env:
+          E2E_RACE: "1"
+        run: go test -tags e2e -race -count=1 -v ./e2e/...
+
+  review:
+    # The strict review: secrets (files and history), gosec, govulncheck,
+    # staticcheck, the security probes, fuzzing and the coverage floor.
+    # Known findings live in .review/baseline.json with a reason each;
+    # anything new at high or worse fails the build. The report is on the
+    # run's summary page and attached as an artifact.
+    name: Strict review (sb review)
+    runs-on: ubuntu-latest
+    needs: build
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0 # gitleaks reads the whole history; --base needs main
+      - uses: actions/setup-go@v5
+        with:
+          go-version: stable
+      - name: Install the review tools
+        run: |
+          go install honnef.co/go/tools/cmd/staticcheck@"$STATICCHECK_VERSION"
+          go install github.com/securego/gosec/v2/cmd/gosec@"$GOSEC_VERSION"
+          go install golang.org/x/vuln/cmd/govulncheck@"$GOVULNCHECK_VERSION"
+          go install github.com/zricethezav/gitleaks/v8@"$GITLEAKS_VERSION"
+          echo "$(go env GOPATH)/bin" >> "$GITHUB_PATH"
+      - name: sb review
+        env:
+          BASE_REF: ${{ github.base_ref }}
+        run: |
+          base=""
+          if [ -n "$BASE_REF" ]; then
+            base="origin/$BASE_REF"
+          fi
+          go run ./cmd/sb review --checks ci --strict --fail-on high \
+            --base "$base" --fuzztime 20s \
+            --out "$RUNNER_TEMP/review.md" --json "$RUNNER_TEMP/review.json"
+      - name: Report on the summary page
+        if: always()
+        run: |
+          if [ -f "$RUNNER_TEMP/review.md" ]; then
+            head -c 900000 "$RUNNER_TEMP/review.md" >> "$GITHUB_STEP_SUMMARY"
+          fi
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: review-report
+          path: |
+            ${{ runner.temp }}/review.md
+            ${{ runner.temp }}/review.json
+          retention-days: 30
+          if-no-files-found: ignore
+
+  dependency-review:
+    name: Dependency review
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/dependency-review-action@v4
+        with:
+          fail-on-severity: high
+
   sandbox-image:
     name: Sandbox image
     runs-on: ubuntu-latest
     needs: build
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@v4
       - name: Build the agent image
@@ -82,3 +226,22 @@ jobs:
           docker run --rm switchboard-agent:latest claude --version
           docker run --rm switchboard-agent:latest codex --version
           docker run --rm switchboard-agent:latest go version
+
+  ci-ok:
+    # One check to require in branch protection: it passes only when every
+    # job above passed (the dependency review is skipped on pushes).
+    name: CI passed
+    if: always()
+    needs: [build, lint, unit-tests, slt, e2e, review, dependency-review, sandbox-image]
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Every job passed
+        env:
+          RESULTS: ${{ toJSON(needs.*.result) }}
+        run: |
+          echo "$RESULTS"
+          if echo "$RESULTS" | grep -Eq '"(failure|cancelled)"'; then
+            echo "::error::a required job failed or was cancelled"
+            exit 1
+          fi

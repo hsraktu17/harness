@@ -3,6 +3,7 @@ package review
 import (
 	"bufio"
 	"encoding/json"
+	"sort"
 	"strings"
 )
 
@@ -55,7 +56,7 @@ func parseTestJSON(out string) testRun {
 			if logs[k] == nil {
 				logs[k] = &strings.Builder{}
 			}
-			logs[k].WriteString(sc.Text() + "\n")
+			_, _ = logs[k].WriteString(sc.Text() + "\n")
 			continue
 		}
 		k := key{ev.Package, ev.Test}
@@ -64,17 +65,7 @@ func parseTestJSON(out string) testRun {
 			if logs[k] == nil {
 				logs[k] = &strings.Builder{}
 			}
-			logs[k].WriteString(ev.Output)
-			if f, ok := parseFindingLine(ev.Output); ok {
-				if f.File == "" {
-					f.Detail = strings.TrimSpace(f.Detail)
-				}
-				fp := f.ID + "|" + f.Title
-				if !seen[fp] {
-					seen[fp] = true
-					tr.Findings = append(tr.Findings, f)
-				}
-			}
+			_, _ = logs[k].WriteString(ev.Output) // strings.Builder never fails
 		case "pass":
 			if ev.Test != "" {
 				tr.Passed++
@@ -96,6 +87,31 @@ func parseTestJSON(out string) testRun {
 				}
 			}
 			tr.Failed = append(tr.Failed, failedTest{Package: ev.Package, Test: ev.Test, Output: log})
+		}
+	}
+	// test2json splits long lines into several output events, so FINDING
+	// lines are read from each test's whole log, in a stable order.
+	var ks []key
+	for k := range logs {
+		ks = append(ks, k)
+	}
+	sort.Slice(ks, func(i, j int) bool {
+		if ks[i].pkg != ks[j].pkg {
+			return ks[i].pkg < ks[j].pkg
+		}
+		return ks[i].test < ks[j].test
+	})
+	for _, k := range ks {
+		for _, line := range strings.Split(logs[k].String(), "\n") {
+			f, ok := parseFindingLine(line)
+			if !ok {
+				continue
+			}
+			fp := f.ID + "|" + f.Title
+			if !seen[fp] {
+				seen[fp] = true
+				tr.Findings = append(tr.Findings, f)
+			}
 		}
 	}
 	return tr

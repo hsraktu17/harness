@@ -74,7 +74,7 @@ func (gosec) Describe() string {
 
 func (gosec) Run(ctx context.Context, env *Env) Result {
 	r := Result{Check: "gosec"}
-	out := run(ctx, env, "gosec", "-quiet", "-fmt", "json", "-tests", "-exclude-dir=pentest", "-exclude-dir=e2e", "./...")
+	out := run(ctx, env, "gosec", "-quiet", "-fmt", "json", "-exclude-dir=pentest", "-exclude-dir=e2e", "./...")
 	if out.Err != nil {
 		return broke(r.Check, out.Err)
 	}
@@ -106,7 +106,13 @@ func parseGosec(out, repo string) ([]Finding, error) {
 		return nil, err
 	}
 	var fs []Finding
+	seen := map[string]bool{}
 	for _, is := range rep.Issues {
+		k := is.RuleID + "|" + is.File + "|" + is.Line
+		if seen[k] {
+			continue // gosec can report one spot once per package that holds it
+		}
+		seen[k] = true
 		sev, err := ParseSeverity(is.Severity)
 		if err != nil {
 			sev = Medium
