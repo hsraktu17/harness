@@ -78,6 +78,16 @@ type Model struct {
 	width    int
 	height   int
 	followed bool // log view sticks to the bottom while running
+	embedded bool // inside the App: report runClosedMsg instead of quitting
+}
+
+// runClosedMsg tells the App that an embedded run has ended: kept or
+// dropped after review, or stopped by an error.
+type runClosedMsg struct {
+	kept   *bool
+	res    *runner.Result
+	branch string
+	err    error
 }
 
 // New builds a model for a started session.
@@ -153,7 +163,7 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		if msg.err != nil {
 			m.err = msg.err
 			m.phase = done
-			return m, tea.Quit
+			return m, m.quit()
 		}
 		m.res = msg.res
 		m.phase = review
@@ -169,7 +179,7 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.kept = &msg.kept
 		m.err = msg.err
 		m.phase = done
-		return m, tea.Quit
+		return m, m.quit()
 	}
 
 	var cmd tea.Cmd
@@ -184,6 +194,12 @@ func (m Model) key(k tea.KeyMsg) (tea.Model, tea.Cmd) {
 			m.lines = append(m.lines, warnStyle.Render("stopping the agent..."))
 			m.refresh()
 			m.cancel()
+			return m, nil
+		}
+		if m.embedded && m.phase == review {
+			return m, m.decide(true) // keep, like q: nothing is lost
+		}
+		if m.embedded {
 			return m, nil
 		}
 		return m, tea.Quit
@@ -209,6 +225,15 @@ func (m Model) key(k tea.KeyMsg) (tea.Model, tea.Cmd) {
 		m.followed = m.vp.AtBottom()
 	}
 	return m, cmd
+}
+
+// quit ends the program, or hands control back to the App when embedded.
+func (m Model) quit() tea.Cmd {
+	if !m.embedded {
+		return tea.Quit
+	}
+	msg := runClosedMsg{kept: m.kept, res: m.res, err: m.err, branch: m.s.Branch()}
+	return func() tea.Msg { return msg }
 }
 
 func (m Model) decide(keep bool) tea.Cmd {

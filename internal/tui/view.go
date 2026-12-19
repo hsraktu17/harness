@@ -96,6 +96,9 @@ func (m Model) tabs() string {
 func (m Model) help() string {
 	switch m.phase {
 	case review:
+		if m.embedded {
+			return mutedStyle.Render("k keep · d drop · tab log/diff · ↑↓ scroll · q keep and go back")
+		}
 		return mutedStyle.Render("k keep · d drop · tab log/diff · ↑↓ scroll · q keep and quit")
 	default:
 		return mutedStyle.Render("↑↓ scroll · ctrl+c stop the agent")

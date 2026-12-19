@@ -24,6 +24,7 @@ type Options struct {
 	Repo        string
 	Prompt      string
 	ForceAgent  string // skip the router when set
+	ForceReason string // why ForceAgent was set; default "forced with --agent"
 	TestCommand string
 	Timeout     time.Duration
 	KeepBranch  bool            // used by Run: keep the change without asking
@@ -67,7 +68,11 @@ func (r *Runner) Start(ctx context.Context, o Options) (*Session, error) {
 	id := time.Now().UTC().Format("20060102-150405")
 	dec := r.Router.Route(o.Prompt)
 	if o.ForceAgent != "" {
-		dec = router.Decision{Agent: o.ForceAgent, Reason: "forced with --agent", Confidence: 1}
+		reason := o.ForceReason
+		if reason == "" {
+			reason = "forced with --agent"
+		}
+		dec = router.Decision{Agent: o.ForceAgent, Reason: reason, Confidence: 1}
 	}
 	ag, ok := r.Agents[dec.Agent]
 	if !ok {
