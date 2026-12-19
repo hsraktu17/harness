@@ -206,6 +206,10 @@ jobs:
     if: github.event_name == 'pull_request'
     runs-on: ubuntu-latest
     timeout-minutes: 10
+    # Needs "Dependency graph" on in Settings > Code security. Until it is,
+    # the action errors, so it does not block; govulncheck in the review
+    # job still gates known vulnerabilities. Remove this line once it is on.
+    continue-on-error: true
     steps:
       - uses: actions/checkout@v4
       - uses: actions/dependency-review-action@v4
