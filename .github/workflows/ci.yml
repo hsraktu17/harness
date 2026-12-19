@@ -190,6 +190,7 @@ jobs:
         run: |
           if [ -f "$RUNNER_TEMP/review.md" ]; then
             head -c 900000 "$RUNNER_TEMP/review.md" >> "$GITHUB_STEP_SUMMARY"
+            cat "$RUNNER_TEMP/review.md" # also in the log, for reading without a browser
           fi
       - uses: actions/upload-artifact@v4
         if: always()
