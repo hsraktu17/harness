@@ -5,6 +5,7 @@
 //	sb run [--agent claude|codex|fake] [--test "go test ./..."] "<task>"
 //	sb route "<task>"
 //	sb eval [--agents claude,codex] suite.json
+//	sb review [--base origin/main] [--llm claude]
 package main
 
 import (
@@ -45,9 +46,12 @@ Usage:
   sb run [flags] "<task>"   route the task, run the agent in a worktree, test it
   sb route "<task>"         print which agent would get the task and why
   sb eval [flags] suite.json  run a task suite through each agent and score them
+  sb review [flags]         strict review: build, lint, tests, security, probes, e2e
   sb version
 
-Run "sb tui -h", "sb run -h" or "sb eval -h" for flags.
+
+Run "sb run -h", "sb eval -h" or "sb review -h" for flags.
+
 `)
 }
 
@@ -79,6 +83,8 @@ func main() {
 		err = cmdRoute(os.Args[2:])
 	case "eval":
 		err = cmdEval(ctx, os.Args[2:])
+	case "review":
+		err = cmdReview(ctx, os.Args[2:])
 	case "version":
 		fmt.Println(version)
 	default:
