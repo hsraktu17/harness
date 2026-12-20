@@ -1,6 +1,8 @@
 module github.com/hsraktu17/harness
 
-go 1.24.2
+go 1.25.0
+
+toolchain go1.25.14
 
 require (
 	github.com/Swiggy/grill v0.0.14
