@@ -101,3 +101,101 @@ func TestFailure(t *testing.T) {
 		}
 	}
 }
+
+func TestForceReason(t *testing.T) {
+	for _, c := range []struct {
+		name, reason, want string
+	}{
+		{"custom reason", "picked in the TUI", "picked in the TUI"},
+		{"empty keeps the flag reason", "", "forced with --agent"},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			repo := initRepo(t)
+			st := &store.JSONL{Path: filepath.Join(t.TempDir(), "o.jsonl")}
+			r := &Runner{Agents: agent.Registry(), Router: router.DefaultRules(), Store: st, Out: &bytes.Buffer{}}
+
+			// "fix the bug" would route to claude; the forced agent wins.
+			s, err := r.Start(context.Background(), Options{
+				Repo: repo, Prompt: "fix the bug", ForceAgent: "fake", ForceReason: c.reason,
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if d := s.Decision; d.Agent != "fake" || d.Reason != c.want || d.Confidence != 1 {
+				t.Fatalf("decision = %+v, want fake / %q / 1", d, c.want)
+			}
+			for range s.Events() {
+			}
+			res, err := s.Finish(context.Background())
+			if err != nil {
+				t.Fatal(err)
+			}
+			if res.Outcome.Reason != c.want {
+				t.Fatalf("result reason = %q, want %q", res.Outcome.Reason, c.want)
+			}
+			if err := s.Drop(); err != nil {
+				t.Fatal(err)
+			}
+			saved, err := st.List()
+			if err != nil {
+				t.Fatal(err)
+			}
+			if len(saved) != 1 || saved[0].Agent != "fake" || saved[0].Reason != c.want {
+				t.Fatalf("saved outcome = %+v, want reason %q", saved, c.want)
+			}
+		})
+	}
+}
+
+func TestForceReasonIgnoredWithoutForceAgent(t *testing.T) {
+	repo := initRepo(t)
+	r := &Runner{Agents: agent.Registry(), Router: router.DefaultRules(), Out: &bytes.Buffer{}}
+	r.Router.Default = "fake" // route to the fake agent without forcing it
+	s, err := r.Start(context.Background(), Options{Repo: repo, Prompt: "add a note", ForceReason: "picked in the TUI"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for range s.Events() {
+	}
+	if _, err := s.Finish(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = s.Drop() }()
+	if s.Decision.Reason == "picked in the TUI" || s.Decision.Confidence == 1 {
+		t.Fatalf("a reason without a forced agent should not change the routing: %+v", s.Decision)
+	}
+}
+
+// App.Stop (internal/tui/app.go) calls Finish when sb exits with a run open,
+// and the run view may have its own Finish in flight at that moment (an
+// interrupt while the tests run). Finish should then be safe to call twice,
+// at once, and run the tests only once.
+func TestFinishTwiceConcurrently(t *testing.T) {
+	repo := initRepo(t)
+	r := &Runner{Agents: agent.Registry(), Router: router.DefaultRules(), Out: &bytes.Buffer{}}
+	count := filepath.Join(t.TempDir(), "count")
+	s, err := r.Start(context.Background(), Options{
+		Repo: repo, Prompt: "add a note", ForceAgent: "fake", TestCommand: "echo x >> " + count,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	done := make(chan *Result, 2)
+	for i := 0; i < 2; i++ {
+		go func() {
+			res, err := s.Finish(context.Background())
+			if err != nil {
+				t.Error(err)
+			}
+			done <- res
+		}()
+	}
+	a, b := <-done, <-done
+	if a != b {
+		t.Fatal("both calls should return the same result")
+	}
+	if n, _ := os.ReadFile(count); strings.Count(string(n), "x") != 1 {
+		t.Fatalf("the tests ran %d times, want 1", strings.Count(string(n), "x"))
+	}
+	_ = s.Drop()
+}

@@ -40,6 +40,10 @@ type JSONL struct {
 	mu   sync.Mutex
 }
 
+// maxLine is the longest outcome line List reads. A task prompt can be long
+// (it is pasted text), so this is far above bufio's 64 KB default.
+const maxLine = 64 << 20
+
 // DefaultPath is ~/.switchboard/outcomes.jsonl.
 func DefaultPath() (string, error) {
 	home, err := os.UserHomeDir()
@@ -77,10 +81,13 @@ func (s *JSONL) List() ([]Outcome, error) {
 	defer func() { _ = f.Close() }() // read only
 	var out []Outcome
 	sc := bufio.NewScanner(f)
+	sc.Buffer(make([]byte, 0, 64*1024), maxLine)
 	for sc.Scan() {
 		var o Outcome
 		if err := json.Unmarshal(sc.Bytes(), &o); err != nil {
-			return nil, err
+			// A half-written or hand-edited line must not hide the rest of
+			// the log, so it is skipped.
+			continue
 		}
 		out = append(out, o)
 	}
