@@ -74,7 +74,18 @@ jobs:
       - uses: golangci/golangci-lint-action@v9
         with:
           version: ${{ env.GOLANGCI_LINT_VERSION }}
-      - name: Lint the workflows
+
+  workflow-lint:
+    # actionlint needs a newer Go than go.mod's, so it runs on stable.
+    name: Lint the workflows
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
+        with:
+          go-version: stable
+      - name: actionlint
         run: go run github.com/rhysd/actionlint/cmd/actionlint@"$ACTIONLINT_VERSION"
 
   unit-tests:
@@ -237,7 +248,7 @@ jobs:
     # job above passed (the dependency review is skipped on pushes).
     name: CI passed
     if: always()
-    needs: [build, lint, unit-tests, slt, e2e, review, dependency-review, sandbox-image]
+    needs: [build, lint, workflow-lint, unit-tests, slt, e2e, review, dependency-review, sandbox-image]
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:

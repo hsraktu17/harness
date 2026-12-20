@@ -7,7 +7,7 @@ import (
 
 // Codex drives the Codex CLI non-interactively:
 //
-//	codex exec --json --sandbox workspace-write "<prompt>"
+//	codex exec --json --sandbox workspace-write -- "<prompt>"
 //
 // It uses whatever login the CLI already has; Switchboard never reads it.
 type Codex struct {
@@ -20,7 +20,9 @@ func NewCodex() *Codex { return &Codex{Bin: "codex", Sandbox: "workspace-write"}
 func (c *Codex) Name() string { return "codex" }
 
 func (c *Codex) Args(prompt string) []string {
-	return []string{"exec", "--json", "--sandbox", c.Sandbox, prompt}
+	// "--" ends the options, so a prompt that starts with "-" can never
+	// change the sandbox or approval settings.
+	return []string{"exec", "--json", "--sandbox", c.Sandbox, "--", prompt}
 }
 
 func (c *Codex) Run(ctx context.Context, task Task, dir string) (<-chan Event, error) {
