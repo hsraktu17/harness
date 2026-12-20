@@ -58,10 +58,11 @@ func TestRun(t *testing.T) {
 			Action: claude.Sb("run", "--test", "test -f CLAUDE_MOCK.md", "fix the bug in the note"),
 			Assertions: []grill.Assertion{
 				grill.AssertOutput(0),
-				claude.MockCalledWith("claude", "-p", "fix the bug in the note",
+				claude.MockCalledWith("claude", "-p",
 					"--output-format", "stream-json", "--verbose",
 					"--allowedTools", "Read", "--allowedTools", "Edit", "--allowedTools", "Write",
-					"--allowedTools", "Glob", "--allowedTools", "Grep", "--allowedTools", "Bash"),
+					"--allowedTools", "Glob", "--allowedTools", "Grep", "--allowedTools", "Bash",
+					"--", "fix the bug in the note"),
 				claude.MockRanInWorktree("claude"),
 				claude.MockNotCalled("codex"),
 				claude.StdoutContains("Writing the note", "[tool] Write", "status=ok", "tests=passed"),
@@ -82,7 +83,7 @@ func TestRun(t *testing.T) {
 			Action: codex.Sb("run", "--test", "test -f CODEX_MOCK.md", "write tests for the note parser"),
 			Assertions: []grill.Assertion{
 				grill.AssertOutput(0),
-				codex.MockCalledWith("codex", "exec", "--json", "--sandbox", "workspace-write", "write tests for the note parser"),
+				codex.MockCalledWith("codex", "exec", "--json", "--sandbox", "workspace-write", "--", "write tests for the note parser"),
 				codex.MockRanInWorktree("codex"),
 				codex.MockNotCalled("claude"),
 				codex.StdoutContains("Planning the tests", "[tool] touch CODEX_MOCK.md", "Added the tests", "tests=passed"),

@@ -83,3 +83,32 @@ func TestLoadValidates(t *testing.T) {
 		t.Fatal("want error for task without prompt and test")
 	}
 }
+
+func TestLoadRejectsOptionLikeRepoAndCommit(t *testing.T) {
+	for _, task := range []string{
+		`{"id":"a","repo":"--upload-pack=touch /tmp/x://y","prompt":"p","test":"true"}`,
+		`{"id":"a","repo":"-c core.fsmonitor=x","prompt":"p","test":"true"}`,
+		`{"id":"a","repo":".","commit":"--orphan","prompt":"p","test":"true"}`,
+	} {
+		p := filepath.Join(t.TempDir(), "s.json")
+		if err := os.WriteFile(p, []byte(`{"name":"s","tasks":[`+task+`]}`), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := Load(p); err == nil {
+			t.Errorf("Load accepted %s", task)
+		}
+	}
+}
+
+func TestResolveRepoNeverPassesAnOption(t *testing.T) {
+	marker := filepath.Join(t.TempDir(), "pwned")
+	cache := t.TempDir()
+	// Reaches resolveRepo directly, past Load's check: the clone itself
+	// must still refuse a URL that git would read as an option.
+	if _, err := resolveRepo("--upload-pack=touch "+marker+"://x", cache); err == nil {
+		t.Error("resolveRepo accepted an option-like URL")
+	}
+	if _, err := os.Stat(marker); err == nil {
+		t.Fatal("git ran a command from the repo URL")
+	}
+}

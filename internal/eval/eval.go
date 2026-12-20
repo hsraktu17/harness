@@ -63,6 +63,9 @@ func Load(path string) (*Suite, error) {
 		if t.ID == "" || t.Prompt == "" || t.Test == "" || t.Repo == "" {
 			return nil, fmt.Errorf("%s: task %d needs id, repo, prompt and test", path, i)
 		}
+		if strings.HasPrefix(t.Repo, "-") || strings.HasPrefix(t.Commit, "-") {
+			return nil, fmt.Errorf("%s: task %d (%s): repo and commit cannot start with '-'", path, i, t.ID)
+		}
 		if t.Commit == "" {
 			s.Tasks[i].Commit = "HEAD"
 		}
@@ -224,7 +227,11 @@ func resolveRepo(repo, cacheDir string) (string, error) {
 	if err := os.MkdirAll(cacheDir, 0o755); err != nil {
 		return "", err
 	}
-	out, err := exec.Command("git", "clone", "--quiet", repo, dir).CombinedOutput()
+	if strings.HasPrefix(repo, "-") {
+		return "", fmt.Errorf("invalid repo %q: cannot start with '-'", repo)
+	}
+	// "--" ends the options, so the URL can never be read as one.
+	out, err := exec.Command("git", "clone", "--quiet", "--", repo, dir).CombinedOutput()
 	if err != nil {
 		return "", fmt.Errorf("clone %s: %v: %s", repo, err, strings.TrimSpace(string(out)))
 	}

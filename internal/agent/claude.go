@@ -7,7 +7,7 @@ import (
 
 // Claude drives the Claude Code CLI in headless mode:
 //
-//	claude -p "<prompt>" --output-format stream-json --verbose
+//	claude -p --output-format stream-json --verbose [--allowedTools ...] -- "<prompt>"
 //
 // It uses whatever login the CLI already has; Switchboard never reads it.
 type Claude struct {
@@ -22,11 +22,15 @@ func NewClaude() *Claude {
 func (c *Claude) Name() string { return "claude" }
 
 func (c *Claude) Args(prompt string) []string {
-	args := []string{"-p", prompt, "--output-format", "stream-json", "--verbose"}
+	args := []string{"-p", "--output-format", "stream-json", "--verbose"}
 	for _, t := range c.AllowedTools {
 		args = append(args, "--allowedTools", t)
 	}
-	return args
+	// "--" ends the options, so a prompt that starts with "-" (say, from an
+	// eval suite) is never read as a flag such as one that skips permissions.
+	// It also stops --allowedTools, which takes several values, from
+	// swallowing the prompt.
+	return append(args, "--", prompt)
 }
 
 func (c *Claude) Run(ctx context.Context, task Task, dir string) (<-chan Event, error) {

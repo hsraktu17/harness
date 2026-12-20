@@ -96,6 +96,19 @@ func (d *Docker) Command(bin string, args []string, dir string) (string, []strin
 	}
 	// The worktree, at the same path so git's absolute links keep working.
 	a = append(a, "-v", dir+":"+dir, "-w", dir)
+	// The files that tell git where the repo and its config are stay
+	// read-only, mounted over the writable folders above. Switchboard runs
+	// git on the host in this worktree afterwards; if the agent could point
+	// these at a config it wrote, that git would run the agent's commands.
+	pinned := []string{filepath.Join(dir, ".git")}
+	if wtGit != "" {
+		pinned = append(pinned, filepath.Join(wtGit, "commondir"), filepath.Join(wtGit, "gitdir"))
+	}
+	for _, p := range pinned {
+		if st, err := os.Lstat(p); err == nil && st.Mode().IsRegular() {
+			a = append(a, "-v", p+":"+p+":ro")
+		}
+	}
 	for _, m := range d.Mounts {
 		a = append(a, "-v", m+":"+filepath.Join(home, filepath.Base(m)))
 	}

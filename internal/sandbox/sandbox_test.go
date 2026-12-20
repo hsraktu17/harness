@@ -53,6 +53,23 @@ func TestDockerCommand(t *testing.T) {
 	if strings.Contains(cmd, "SOME_OTHER_SECRET") {
 		t.Error("only allowlisted variables may pass into the container")
 	}
+	// The files that redirect git are mounted read-only over the
+	// writable worktree and per-worktree git dir.
+	if err := os.MkdirAll(wtGit, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	for _, f := range []string{"commondir", "gitdir"} {
+		if err := os.WriteFile(filepath.Join(wtGit, f), []byte("x\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	_, args = d.Command("claude", []string{"-p", "hi there"}, dir)
+	cmd = strings.Join(args, " ")
+	for _, p := range []string{filepath.Join(dir, ".git"), filepath.Join(wtGit, "commondir"), filepath.Join(wtGit, "gitdir")} {
+		if !strings.Contains(cmd, "-v "+p+":"+p+":ro") {
+			t.Errorf("%s is not mounted read-only in\n%s", p, cmd)
+		}
+	}
 	// The prompt must stay one argument after the image.
 	if args[len(args)-1] != "hi there" {
 		t.Errorf("last arg = %q", args[len(args)-1])
