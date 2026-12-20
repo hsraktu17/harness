@@ -9,6 +9,7 @@ import (
 	"context"
 	"fmt"
 	"io"
+	"sync"
 	"time"
 
 	"github.com/hsraktu17/harness/internal/agent"
@@ -19,11 +20,15 @@ import (
 	"github.com/hsraktu17/harness/internal/worktree"
 )
 
+// ForcedReason is the router reason logged when --agent picks the agent.
+const ForcedReason = "forced with --agent"
+
 // Options configure one run.
 type Options struct {
 	Repo        string
 	Prompt      string
 	ForceAgent  string // skip the router when set
+	ForceReason string // why ForceAgent was set; default "forced with --agent"
 	TestCommand string
 	Timeout     time.Duration
 	KeepBranch  bool            // used by Run: keep the change without asking
@@ -60,6 +65,7 @@ type Session struct {
 	out    store.Outcome
 	result *Result
 	closed bool
+	mu     sync.Mutex // Finish and the decision may be called from two places
 }
 
 // Start routes the task, creates its worktree and starts the agent.
@@ -67,7 +73,11 @@ func (r *Runner) Start(ctx context.Context, o Options) (*Session, error) {
 	id := time.Now().UTC().Format("20060102-150405")
 	dec := r.Router.Route(o.Prompt)
 	if o.ForceAgent != "" {
-		dec = router.Decision{Agent: o.ForceAgent, Reason: "forced with --agent", Confidence: 1}
+		reason := o.ForceReason
+		if reason == "" {
+			reason = ForcedReason
+		}
+		dec = router.Decision{Agent: o.ForceAgent, Reason: reason, Confidence: 1}
 	}
 	ag, ok := r.Agents[dec.Agent]
 	if !ok {
@@ -111,7 +121,14 @@ func (s *Session) Events() <-chan agent.Event { return s.events }
 func (s *Session) Branch() string { return s.wt.Branch }
 
 // Finish waits for the agent, runs the tests and collects the diff.
+// It is safe to call more than once: later calls wait for the first and
+// return its result, so the tests run only once.
 func (s *Session) Finish(ctx context.Context) (*Result, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.result != nil {
+		return s.result, nil
+	}
 	for range s.events { // drain anything the caller did not read
 	}
 	<-s.done
@@ -149,7 +166,21 @@ func (s *Session) Keep() error { return s.decide(true) }
 // Drop discards the change and its branch, records the outcome and removes the worktree.
 func (s *Session) Drop() error { return s.decide(false) }
 
+// Abort stops tracking a run that cannot be finished: it removes the
+// worktree and its branch without recording an outcome.
+func (s *Session) Abort() error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.closed {
+		return nil
+	}
+	s.closed = true
+	return s.wt.Remove(false)
+}
+
 func (s *Session) decide(keep bool) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
 	if s.closed {
 		return nil
 	}
@@ -193,7 +224,7 @@ func (r *Runner) Run(ctx context.Context, o Options) (*Result, error) {
 	}
 	if _, err := s.Finish(ctx); err != nil {
 		// Finish failed, so there is no result to decide on; just clean up.
-		_ = s.wt.Remove(false)
+		_ = s.Abort()
 		return nil, err
 	}
 	if o.KeepBranch {

@@ -49,6 +49,47 @@ func TestCLI(t *testing.T) {
 	})
 }
 
+// The TUI needs a terminal; without one, sb must not start an agent.
+func TestTUIWithoutTerminal(t *testing.T) {
+	bare, tuiCmd, extra := newEnv(t), newEnv(t), newEnv(t)
+	grill.Run(t, []grill.TestCase{
+		{
+			Name:   "sb with no arguments and no terminal prints usage",
+			Stubs:  []grill.Stub{bare.Setup()},
+			Action: bare.Sb(),
+			Assertions: []grill.Assertion{
+				grill.AssertOutput(2),
+				bare.StderrContains("Usage:"),
+				bare.StderrContains("sb tui"),
+				bare.MockNotCalled("claude"), bare.MockNotCalled("codex"),
+			},
+			Cleaners: []grill.Cleaner{bare.Cleanup()},
+		},
+		{
+			Name:   "sb tui with no terminal fails",
+			Stubs:  []grill.Stub{tuiCmd.Setup()},
+			Action: tuiCmd.Sb("tui"),
+			Assertions: []grill.Assertion{
+				grill.AssertOutput(1),
+				tuiCmd.StderrContains("needs a terminal"),
+				tuiCmd.MockNotCalled("claude"), tuiCmd.MockNotCalled("codex"),
+			},
+			Cleaners: []grill.Cleaner{tuiCmd.Cleanup()},
+		},
+		{
+			Name:   "sb tui takes no task",
+			Stubs:  []grill.Stub{extra.Setup()},
+			Action: extra.Sb("tui", "extra"),
+			Assertions: []grill.Assertion{
+				grill.AssertOutput(1),
+				extra.StderrContains("tui takes no task"),
+				extra.MockNotCalled("claude"), extra.MockNotCalled("codex"),
+			},
+			Cleaners: []grill.Cleaner{extra.Cleanup()},
+		},
+	})
+}
+
 func TestRun(t *testing.T) {
 	claude, codex, forced, failing, dropped, badTest := newEnv(t), newEnv(t), newEnv(t), newEnv(t), newEnv(t), newEnv(t)
 	grill.Run(t, []grill.TestCase{

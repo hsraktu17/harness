@@ -16,14 +16,20 @@ type fakeSession struct {
 	ch            chan agent.Event
 	res           *runner.Result
 	kept, dropped bool
+	aborted       bool
+	finishErr     error
 }
 
 func (f *fakeSession) Events() <-chan agent.Event { return f.ch }
 func (f *fakeSession) Finish(context.Context) (*runner.Result, error) {
+	if f.finishErr != nil {
+		return nil, f.finishErr
+	}
 	return f.res, nil
 }
 func (f *fakeSession) Keep() error    { f.kept = true; return nil }
 func (f *fakeSession) Drop() error    { f.dropped = true; return nil }
+func (f *fakeSession) Abort() error   { f.aborted = true; return nil }
 func (f *fakeSession) Branch() string { return "sb/test" }
 
 func newModel(t *testing.T) (Model, *fakeSession) {
