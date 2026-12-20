@@ -1,0 +1,278 @@
+-- A model of the mount check in internal/sandbox/sandbox.go, and proofs that
+-- the fixed check never lets a mount reach outside the repo's .git folder.
+--
+-- Paths are lists of segments. A segment is ".", ".." or a name, and a name
+-- stands for a whole path component, so "/repo/.git-evil" is never mistaken
+-- for something under "/repo/.git".
+
+from Prim.Native.Nat use suc, zero, ℕ
+from native.Bool use eqb, eqb-eq-true_iff
+from std.Bool use Bool, cond, false, false≢true, true
+from std.Logic use inl, inr, ◌⊎◌
+from std.List use List, [], ◌∷◌, ◌++◌, append_assoc
+from std.Path use ap, refl, sym, ◌∙◌, ◌≡◌
+
+pub data Seg : Type 0 where
+  here : Seg
+  up : Seg
+  name : ℕ → Seg
+
+-- What the kernel does with a path: walk it from "/", keeping the folders
+-- that it is in, the deepest first. ".." at "/" stays at "/".
+step : List ℕ → Seg → List ℕ
+step st here = st
+step [] up = []
+step (x ∷ st) up = st
+step st (name n) = n ∷ st
+
+pub walk : List ℕ → List Seg → List ℕ
+unfolding step
+walk st [] = st
+walk st (s ∷ ss) = walk (step st s) ss
+
+-- Where a path ends up, starting from "/".
+pub resolve : List Seg → List ℕ
+resolve p = walk [] p
+
+-- A clean path made of names only.
+pub names : List ℕ → List Seg
+names [] = []
+names (x ∷ xs) = name x ∷ names xs
+
+-- ===== The check =====
+
+all_names : List Seg → Bool
+all_names [] = true
+all_names (here ∷ q) = false
+all_names (up ∷ q) = false
+all_names (name n ∷ q) = all_names q
+
+is_empty : List Seg → Bool
+is_empty [] = true
+is_empty (s ∷ q) = false
+
+-- `under root p`: p starts with root's names, then has only names.
+-- "." and ".." are refused, not resolved.
+pub under : List ℕ → List Seg → Bool
+unfolding all_names
+under [] q = all_names q
+under (r ∷ rs) [] = false
+under (r ∷ rs) (here ∷ q) = false
+under (r ∷ rs) (up ∷ q) = false
+under (r ∷ rs) (name n ∷ q) = cond (eqb r n) (under rs q) false
+
+-- `exactly w p`: p is the path w, nothing more.
+pub exactly : List ℕ → List Seg → Bool
+unfolding is_empty
+exactly [] q = is_empty q
+exactly (r ∷ rs) [] = false
+exactly (r ∷ rs) (here ∷ q) = false
+exactly (r ∷ rs) (up ∷ q) = false
+exactly (r ∷ rs) (name n ∷ q) = cond (eqb r n) (exactly rs q) false
+
+-- ===== What the check means =====
+
+-- Walking a joined path is walking one part, then the other.
+walk-append : (st : List ℕ) (xs ys : List Seg) → walk st (xs ++ ys) ≡ walk (walk st xs) ys
+unfolding walk
+walk-append st [] ys = refl
+walk-append st (x ∷ xs) ys = walk-append (step st x) xs ys
+
+names-append : (xs ys : List ℕ) → names (xs ++ ys) ≡ names xs ++ names ys
+unfolding names
+names-append [] ys = refl
+names-append (x ∷ xs) ys = ap (λ t. name x ∷ t) (names-append xs ys)
+
+-- One more folder under a path that is already `extra` deeper.
+deeper-cons : (n : ℕ) (st e : List ℕ) (q : List Seg) → walk (n ∷ st) q ≡ e ++ (n ∷ st)
+  → walk (n ∷ st) q ≡ (e ++ (n ∷ [])) ++ st
+deeper-cons n st e q p = p ∙ sym (append_assoc e (n ∷ []) st)
+
+-- A path of names only goes deeper and never climbs.
+names-deeper : (st : List ℕ) (q : List Seg) → all_names q ≡ true
+  → (extra : List ℕ) × (walk st q ≡ extra ++ st)
+unfolding walk step all_names
+names-deeper st [] h = ([], refl)
+names-deeper st (here ∷ q) h = absurd (false≢true h)
+names-deeper st (up ∷ q) h = absurd (false≢true h)
+names-deeper st (name n ∷ q) h =
+  let r : (extra : List ℕ) × (walk (n ∷ st) q ≡ extra ++ (n ∷ st)) = names-deeper (n ∷ st) q h in
+  (r.0 ++ (n ∷ []), deeper-cons n st r.0 q r.1)
+
+all_names-names : (xs : List ℕ) → all_names (names xs) ≡ true
+unfolding all_names names
+all_names-names [] = refl
+all_names-names (x ∷ xs) = all_names-names xs
+
+under-name : (st : List ℕ) (r : ℕ) (rs : List ℕ) (n : ℕ) (q : List Seg)
+  → ((st' : List ℕ) → under rs q ≡ true → (extra : List ℕ) × (walk st' q ≡ extra ++ walk st' (names rs)))
+  → (b : Bool) → eqb r n ≡ b → cond b (under rs q) false ≡ true
+  → (extra : List ℕ) × (walk (n ∷ st) q ≡ extra ++ walk (r ∷ st) (names rs))
+under-name st r rs n q ih true e h = rw ((eqb-eq-true_iff r n).0 e) (ih (n ∷ st) h)
+under-name st r rs n q ih false e h = absurd (false≢true h)
+
+-- If the check says yes, the path ends inside root, from wherever it starts.
+pub under-sound : (st : List ℕ) (root : List ℕ) (p : List Seg) → under root p ≡ true
+  → (extra : List ℕ) × (walk st p ≡ extra ++ walk st (names root))
+unfolding under walk step names
+under-sound st [] p h = names-deeper st p h
+under-sound st (r ∷ rs) [] h = absurd (false≢true h)
+under-sound st (r ∷ rs) (here ∷ q) h = absurd (false≢true h)
+under-sound st (r ∷ rs) (up ∷ q) h = absurd (false≢true h)
+under-sound st (r ∷ rs) (name n ∷ q) h =
+  under-name st r rs n q (λ st'. λ h'. under-sound st' rs q h') (eqb r n) refl h
+
+exactly-name : (st : List ℕ) (r : ℕ) (rs : List ℕ) (n : ℕ) (q : List Seg)
+  → ((st' : List ℕ) → exactly rs q ≡ true → walk st' q ≡ walk st' (names rs))
+  → (b : Bool) → eqb r n ≡ b → cond b (exactly rs q) false ≡ true
+  → walk (n ∷ st) q ≡ walk (r ∷ st) (names rs)
+exactly-name st r rs n q ih true e h = rw ((eqb-eq-true_iff r n).0 e) (ih (n ∷ st) h)
+exactly-name st r rs n q ih false e h = absurd (false≢true h)
+
+-- If the check says yes, the path ends exactly at w.
+pub exactly-sound : (st : List ℕ) (w : List ℕ) (p : List Seg) → exactly w p ≡ true
+  → walk st p ≡ walk st (names w)
+unfolding exactly is_empty walk step names
+exactly-sound st [] [] h = refl
+exactly-sound st [] (s ∷ q) h = absurd (false≢true h)
+exactly-sound st (r ∷ rs) [] h = absurd (false≢true h)
+exactly-sound st (r ∷ rs) (here ∷ q) h = absurd (false≢true h)
+exactly-sound st (r ∷ rs) (up ∷ q) h = absurd (false≢true h)
+exactly-sound st (r ∷ rs) (name n ∷ q) h =
+  exactly-name st r rs n q (λ st'. λ h'. exactly-sound st' rs q h') (eqb r n) refl h
+
+under-refl : (xs : List ℕ) → under xs (names xs) ≡ true
+unfolding under names
+under-refl [] = all_names-names []
+under-refl (x ∷ xs) = rw ((eqb-eq-true_iff x x).1 refl) (under-refl xs)
+
+exactly-refl : (xs : List ℕ) → exactly xs (names xs) ≡ true
+unfolding exactly is_empty names
+exactly-refl [] = refl
+exactly-refl (x ∷ xs) = rw ((eqb-eq-true_iff x x).1 refl) (exactly-refl xs)
+
+-- Inside g ++ s means inside g.
+inside-prefix : (g s : List ℕ) (p : List Seg)
+  → (extra : List ℕ) × (resolve p ≡ extra ++ resolve (names (g ++ s)))
+  → (extra : List ℕ) × (resolve p ≡ extra ++ resolve (names g))
+unfolding resolve
+inside-prefix g s p e =
+  let d : (more : List ℕ) × (walk (walk [] (names g)) (names s) ≡ more ++ walk [] (names g))
+        = names-deeper (walk [] (names g)) (names s) (all_names-names s) in
+  ( e.0 ++ d.0
+  , e.1
+    ∙ ap (λ t. e.0 ++ t) (ap (walk []) (names-append g s) ∙ walk-append [] (names g) (names s) ∙ d.1)
+    ∙ sym (append_assoc e.0 d.0 (walk [] (names g))) )
+
+-- ===== The mount policy =====
+
+-- What the host knows from its own repo. It never reads these from the
+-- worktree, where an agent can write.
+pub record Host : Type 0 where
+  gitdir : List ℕ
+  id : ℕ
+
+-- Ids of the fixed folder names "switchboard" and "worktrees".
+abbrev switchboard : ℕ
+switchboard = 1001
+
+abbrev worktrees : ℕ
+worktrees = 1002
+
+-- <gitdir>/switchboard/<id>, where the agent works.
+pub worktree : Host → List ℕ
+worktree h = h.gitdir ++ (switchboard ∷ h.id ∷ [])
+
+-- <gitdir>/worktrees/<id>, git's own files for that worktree.
+pub wtgit : Host → List ℕ
+wtgit h = h.gitdir ++ (worktrees ∷ h.id ∷ [])
+
+either : Bool → Bool → Bool
+either true b = true
+either false b = b
+
+either-true : (a b : Bool) → either a b ≡ true → (a ≡ true) ⊎ (b ≡ true)
+unfolding either
+either-true true b h = inl refl
+either-true false b h = inr h
+
+either-right : (a : Bool) → either a true ≡ true
+unfolding either
+either-right true = refl
+either-right false = refl
+
+-- The fixed check, for one `-v src:...` mount. Read-only mounts must stay in
+-- the repo's .git; read-write ones in the task's worktree, or exactly at its
+-- git files.
+pub allowed : Host → Bool → List Seg → Bool
+allowed h true src = either (under (worktree h) src) (exactly (wtgit h) src)
+allowed h false src = under h.gitdir src
+
+pub Inside : List Seg → List ℕ → Type 0
+Inside p root = (extra : List ℕ) × (resolve p ≡ extra ++ resolve (names root))
+
+rw-inside : (h : Host) (src : List Seg) → allowed h true src ≡ true
+  → Inside src (worktree h) ⊎ (resolve src ≡ resolve (names (wtgit h)))
+unfolding allowed resolve Inside
+rw-inside h src a = elim (either-true (under (worktree h) src) (exactly (wtgit h) src) a)
+  [ inl u ↦ inl (under-sound [] (worktree h) src u)
+  | inr x ↦ inr (exactly-sound [] (wtgit h) src x) ]
+
+-- THEOREM 1. Every mount that the check allows is inside the repo's .git
+-- folder, and every read-write one is inside the task's worktree or exactly
+-- its git files. No "..", no look-alike name and no other path gets through.
+pub allowed-safe : (h : Host) (writable : Bool) (src : List Seg) → allowed h writable src ≡ true
+  → Inside src h.gitdir
+    × (writable ≡ true → Inside src (worktree h) ⊎ (resolve src ≡ resolve (names (wtgit h))))
+unfolding allowed Inside resolve worktree wtgit
+allowed-safe h false src a = (under-sound [] h.gitdir src a, λ w. absurd (false≢true w))
+allowed-safe h true src a =
+  ( elim (rw-inside h src a)
+      [ inl i ↦ inside-prefix h.gitdir (switchboard ∷ h.id ∷ []) src i
+      | inr x ↦ inside-prefix h.gitdir (worktrees ∷ h.id ∷ []) src (([], x)) ]
+  , λ w. rw-inside h src a )
+
+-- THEOREM 2. The mounts that the fixed code builds from Host pass the check.
+pub fixed-mounts-pass : (h : Host)
+  → (allowed h true (names (worktree h)) ≡ true)
+    × (allowed h true (names (wtgit h)) ≡ true)
+    × (allowed h false (names h.gitdir) ≡ true)
+unfolding allowed either
+fixed-mounts-pass h =
+  ( rw (under-refl (worktree h)) refl
+  , rw (exactly-refl (wtgit h)) (either-right (under (worktree h) (names (wtgit h))))
+  , under-refl h.gitdir )
+
+-- THEOREM 3, the `git add` escape. Before the host runs git in the worktree,
+-- it checks that the worktree's .git file points exactly at wtgit. If the
+-- check passes, host git reads only the task's own git files.
+pub git_file_ok : Host → List Seg → Bool
+git_file_ok h p = exactly (wtgit h) p
+
+pub git-file-safe : (h : Host) (p : List Seg) → git_file_ok h p ≡ true
+  → resolve p ≡ resolve (names (wtgit h))
+unfolding git_file_ok resolve
+git-file-safe h p ok = exactly-sound [] (wtgit h) p ok
+
+-- ===== The code on main today =====
+-- sandbox.go reads gitdir from the worktree's .git file, which the agent can
+-- rewrite, and mounts it read-write. Each path below is one an agent could
+-- write there. The check refuses all three, so the fix closes them.
+
+pub demo : Host
+demo = record { gitdir = 1 ∷ 2 ∷ []; id = 7 }   -- /repo/.git, task 7
+
+-- /home/you/.ssh
+pub refuses-other-folder : allowed demo true (names (3 ∷ 4 ∷ 5 ∷ [])) ≡ false
+unfolding allowed either under exactly is_empty all_names names worktree wtgit demo
+refuses-other-folder = refl
+
+-- /repo/.git/worktrees/7/../../../../home
+pub refuses-dot-dot : allowed demo true (name 1 ∷ name 2 ∷ name worktrees ∷ name 7 ∷ up ∷ up ∷ up ∷ up ∷ name 3 ∷ []) ≡ false
+unfolding allowed either under exactly is_empty all_names names worktree wtgit demo
+refuses-dot-dot = refl
+
+-- /repo/.git-evil/worktrees/7, a look-alike of /repo/.git
+pub refuses-look-alike : allowed demo true (names (1 ∷ 9 ∷ worktrees ∷ 7 ∷ [])) ≡ false
+unfolding allowed either under exactly is_empty all_names names worktree wtgit demo
+refuses-look-alike = refl
