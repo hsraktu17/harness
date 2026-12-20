@@ -1,0 +1,1 @@
+{"name": "sandbox", "mounts": {"std": "vendor/antt/lib", "native": "vendor/antt/lib/native"}, "native-extensions": ["nat"]}

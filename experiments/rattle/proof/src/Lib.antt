@@ -1,0 +1,2 @@
+-- The rule the harness's Docker sandbox should keep, and its proof.
+pub mod Sandbox
