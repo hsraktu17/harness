@@ -1,0 +1,18 @@
+# Weekly pull requests that bump Go modules and the GitHub Actions used in
+# CI. Each one runs the full CI, review included, before you merge it.
+version: 2
+updates:
+  - package-ecosystem: gomod
+    directory: /
+    schedule:
+      interval: weekly
+    groups:
+      go-modules:
+        patterns: ["*"]
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
+    groups:
+      actions:
+        patterns: ["*"]

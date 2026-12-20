@@ -1,8 +1,11 @@
 // Command sb is the Switchboard CLI.
 //
+//	sb                    open the interactive TUI (same as sb tui)
+//	sb tui [--repo .] [--test "go test ./..."]
 //	sb run [--agent claude|codex|fake] [--test "go test ./..."] "<task>"
 //	sb route "<task>"
 //	sb eval [--agents claude,codex] suite.json
+//	sb review [--base origin/main] [--llm claude]
 package main
 
 import (
@@ -13,8 +16,10 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"os/exec"
 	"os/signal"
 	"path/filepath"
+	"sort"
 	"strings"
 	"time"
 
@@ -36,31 +41,50 @@ func usage() {
 	fmt.Fprint(os.Stderr, `Switchboard routes coding tasks between Claude Code and Codex.
 
 Usage:
+  sb                        open the interactive TUI (in a terminal)
+  sb tui [flags]            same, with flags: --repo, --test, --timeout, --sandbox
   sb run [flags] "<task>"   route the task, run the agent in a worktree, test it
   sb route "<task>"         print which agent would get the task and why
   sb eval [flags] suite.json  run a task suite through each agent and score them
+  sb review [flags]         strict review: build, lint, tests, security, probes, e2e
   sb version
 
-Run "sb run -h" or "sb eval -h" for flags.
+
+Run "sb run -h", "sb eval -h" or "sb review -h" for flags.
+
 `)
 }
 
 func main() {
-	if len(os.Args) < 2 {
-		usage()
-		os.Exit(2)
-	}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
 	defer stop()
 
+	if len(os.Args) < 2 {
+		if !isTerminal() {
+			usage()
+			os.Exit(2)
+		}
+		if err := cmdTUI(ctx, nil); err != nil {
+			fmt.Fprintln(os.Stderr, "sb:", err)
+			os.Exit(1)
+		}
+		return
+	}
+
 	var err error
 	switch os.Args[1] {
+	case "tui":
+		err = cmdTUI(ctx, os.Args[2:])
+	case "help", "-h", "--help":
+		usage()
 	case "run":
 		err = cmdRun(ctx, os.Args[2:])
 	case "route":
 		err = cmdRoute(os.Args[2:])
 	case "eval":
 		err = cmdEval(ctx, os.Args[2:])
+	case "review":
+		err = cmdReview(ctx, os.Args[2:])
 	case "version":
 		fmt.Println(version)
 	default:
@@ -114,7 +138,7 @@ func cmdRun(ctx context.Context, args []string) error {
 		Repo: *repo, Prompt: strings.Join(fs.Args(), " "), ForceAgent: *agentName,
 		TestCommand: *testCmd, Timeout: *timeout, KeepBranch: *keep, Sandbox: isolate,
 	}
-	if !*plain && isatty.IsTerminal(os.Stdout.Fd()) && isatty.IsTerminal(os.Stdin.Fd()) {
+	if !*plain && isTerminal() {
 		r.Out = io.Discard
 		return runTUI(ctx, r, opts)
 	}
@@ -142,6 +166,109 @@ func cmdRun(ctx context.Context, args []string) error {
 		return errors.New(f) // exit 1, so scripts and CI see the failure
 	}
 	return nil
+}
+
+func isTerminal() bool {
+	return isatty.IsTerminal(os.Stdout.Fd()) && isatty.IsTerminal(os.Stdin.Fd())
+}
+
+// cmdTUI opens the full-screen TUI: type a task, see the route, pick an
+// agent, watch the run, keep or drop it, and browse past runs.
+func cmdTUI(ctx context.Context, args []string) error {
+	fs := flag.NewFlagSet("tui", flag.ExitOnError)
+	repo := fs.String("repo", ".", "path to the git repo the agents work on")
+	testCmd := fs.String("test", "", "default command that checks each result, e.g. \"go test ./...\"")
+	timeout := fs.Duration("timeout", 20*time.Minute, "stop the agent after this long")
+	sbox := sandboxFlags(fs)
+	_ = fs.Parse(args) // ExitOnError: Parse exits on a bad flag
+	if fs.NArg() > 0 {
+		return fmt.Errorf("tui takes no task; type it in the TUI, or use sb run")
+	}
+	if !isTerminal() {
+		return fmt.Errorf("sb tui needs a terminal; use sb run --plain in scripts")
+	}
+	isolate, err := sbox()
+	if err != nil {
+		return err
+	}
+	abs, err := filepath.Abs(*repo)
+	if err != nil {
+		return err
+	}
+	path, err := store.DefaultPath()
+	if err != nil {
+		return err
+	}
+	st := &store.JSONL{Path: path}
+	r := &runner.Runner{
+		Agents: agent.Registry(),
+		Router: router.DefaultRules(),
+		Store:  st,
+		Out:    io.Discard,
+	}
+	app := tui.NewApp(tui.Config{
+		Ctx: ctx,
+		Start: func(ctx context.Context, o runner.Options) (tui.Session, router.Decision, error) {
+			s, err := r.Start(ctx, o)
+			if err != nil {
+				return nil, router.Decision{}, err
+			}
+			return s, s.Decision, nil
+		},
+		Router:   r.Router,
+		Store:    st,
+		Agents:   agentNames(r.Agents),
+		Missing:  missingCLIs(isolate != nil),
+		Defaults: runner.Options{Repo: abs, TestCommand: *testCmd, Timeout: *timeout, KeepBranch: true, Sandbox: isolate},
+		Version:  version,
+	})
+	final, err := tea.NewProgram(app, tea.WithAltScreen(), tea.WithContext(ctx)).Run()
+	if a, ok := final.(tui.App); ok {
+		// A run still going when the TUI closes is stopped; its work is kept.
+		branch, serr := a.Stop()
+		if serr != nil {
+			fmt.Fprintln(os.Stderr, "sb: stopping the open run:", serr)
+		} else if branch != "" {
+			fmt.Fprintf(os.Stderr, "sb: stopped the open run; its work is kept on branch %s\n", branch)
+		}
+	}
+	if errors.Is(err, tea.ErrProgramKilled) && ctx.Err() != nil {
+		return nil // interrupted from outside
+	}
+	return err
+}
+
+// missingCLIs notes the agent CLIs that are not on PATH. In a sandbox the
+// CLIs live in the image, so nothing is checked.
+func missingCLIs(sandboxed bool) map[string]string {
+	missing := map[string]string{}
+	if sandboxed {
+		return missing
+	}
+	for _, name := range []string{"claude", "codex"} {
+		if _, err := exec.LookPath(name); err != nil {
+			missing[name] = "the " + name + " CLI is not on your PATH, so this run would fail; install it or pick another agent"
+		}
+	}
+	return missing
+}
+
+// agentNames lists the registry's agents, real ones first.
+func agentNames(reg map[string]agent.Agent) []string {
+	var names []string
+	for _, n := range []string{"claude", "codex"} {
+		if _, ok := reg[n]; ok {
+			names = append(names, n)
+		}
+	}
+	var rest []string
+	for n := range reg {
+		if n != "claude" && n != "codex" {
+			rest = append(rest, n)
+		}
+	}
+	sort.Strings(rest)
+	return append(names, rest...)
 }
 
 // sandboxFlags adds --sandbox and --sandbox-image to fs and returns a

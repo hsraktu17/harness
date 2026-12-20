@@ -54,6 +54,8 @@ type Session interface {
 	Finish(ctx context.Context) (*runner.Result, error)
 	Keep() error
 	Drop() error
+	// Abort cleans up a run whose Finish failed, without recording it.
+	Abort() error
 	Branch() string
 }
 
@@ -78,6 +80,17 @@ type Model struct {
 	width    int
 	height   int
 	followed bool // log view sticks to the bottom while running
+	embedded bool // inside the App: report runClosedMsg instead of quitting
+	deciding bool // keep or drop is under way; more decision keys are ignored
+}
+
+// runClosedMsg tells the App that an embedded run has ended: kept or
+// dropped after review, or stopped by an error.
+type runClosedMsg struct {
+	kept   *bool
+	res    *runner.Result
+	branch string
+	err    error
 }
 
 // New builds a model for a started session.
@@ -86,7 +99,7 @@ func New(ctx context.Context, cancel context.CancelFunc, s Session, prompt, agen
 	sp.Spinner = spinner.Dot
 	sp.Style = lipgloss.NewStyle().Foreground(accent)
 	return Model{
-		ctx: ctx, cancel: cancel, s: s, prompt: prompt, agent: agentName, reason: reason,
+		ctx: ctx, cancel: cancel, s: s, prompt: clean(prompt), agent: clean(agentName), reason: clean(reason),
 		spin: sp, vp: viewport.New(80, 20), start: time.Now(), followed: true,
 	}
 }
@@ -153,7 +166,7 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		if msg.err != nil {
 			m.err = msg.err
 			m.phase = done
-			return m, tea.Quit
+			return m, m.quit()
 		}
 		m.res = msg.res
 		m.phase = review
@@ -169,7 +182,7 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.kept = &msg.kept
 		m.err = msg.err
 		m.phase = done
-		return m, tea.Quit
+		return m, m.quit()
 	}
 
 	var cmd tea.Cmd
@@ -186,21 +199,27 @@ func (m Model) key(k tea.KeyMsg) (tea.Model, tea.Cmd) {
 			m.cancel()
 			return m, nil
 		}
+		if m.embedded && m.phase == review {
+			return m.startDecide(true) // keep, like q: nothing is lost
+		}
+		if m.embedded {
+			return m, nil
+		}
 		return m, tea.Quit
 	}
 	if m.phase == review {
 		switch k.String() {
 		case "k", "y":
-			return m, m.decide(true)
+			return m.startDecide(true)
 		case "d", "n":
-			return m, m.decide(false)
+			return m.startDecide(false)
 		case "tab":
 			m.tab = 1 - m.tab
 			m.refresh()
 			m.vp.GotoTop()
 			return m, nil
 		case "q", "esc":
-			return m, m.decide(true) // leaving keeps the branch, so nothing is lost
+			return m.startDecide(true) // leaving keeps the branch, so nothing is lost
 		}
 	}
 	var cmd tea.Cmd
@@ -209,6 +228,25 @@ func (m Model) key(k tea.KeyMsg) (tea.Model, tea.Cmd) {
 		m.followed = m.vp.AtBottom()
 	}
 	return m, cmd
+}
+
+// quit ends the program, or hands control back to the App when embedded.
+func (m Model) quit() tea.Cmd {
+	if !m.embedded {
+		return tea.Quit
+	}
+	msg := runClosedMsg{kept: m.kept, res: m.res, err: m.err, branch: m.s.Branch()}
+	return func() tea.Msg { return msg }
+}
+
+// startDecide keeps or drops the change once: keys pressed while the first
+// decision is still running are ignored, so k then d cannot do both.
+func (m Model) startDecide(keep bool) (tea.Model, tea.Cmd) {
+	if m.deciding {
+		return m, nil
+	}
+	m.deciding = true
+	return m, m.decide(keep)
 }
 
 func (m Model) decide(keep bool) tea.Cmd {
@@ -253,7 +291,7 @@ func (m Model) Err() error { return m.err }
 func (m Model) Result() *runner.Result { return m.res }
 
 func formatEvent(ev agent.Event) string {
-	text := strings.TrimSpace(ev.Text)
+	text := strings.TrimSpace(clean(ev.Text))
 	switch ev.Kind {
 	case agent.EventText:
 		return text
@@ -274,7 +312,7 @@ func colorDiff(d string) string {
 	if d == "" {
 		return ""
 	}
-	lines := strings.Split(d, "\n")
+	lines := strings.Split(clean(d), "\n")
 	for i, l := range lines {
 		switch {
 		case strings.HasPrefix(l, "+++"), strings.HasPrefix(l, "---"), strings.HasPrefix(l, "diff --git"):

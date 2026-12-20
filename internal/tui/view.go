@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/charmbracelet/lipgloss"
+	"github.com/charmbracelet/x/ansi"
 )
 
 var (
@@ -96,6 +97,9 @@ func (m Model) tabs() string {
 func (m Model) help() string {
 	switch m.phase {
 	case review:
+		if m.embedded {
+			return mutedStyle.Render("k keep · d drop · tab log/diff · ↑↓ scroll · q keep and go back")
+		}
 		return mutedStyle.Render("k keep · d drop · tab log/diff · ↑↓ scroll · q keep and quit")
 	default:
 		return mutedStyle.Render("↑↓ scroll · ctrl+c stop the agent")
@@ -118,13 +122,15 @@ func (m Model) summary() string {
 	return "Dropped. The worktree and branch were removed.\n"
 }
 
+// truncate fits s in n terminal columns, ending with … when it is cut. It
+// counts display width (a Chinese character takes two columns) and leaves
+// colour codes intact.
 func truncate(s string, n int) string {
 	s = strings.ReplaceAll(s, "\n", " ")
-	if n < 4 || len([]rune(s)) <= n {
+	if n < 4 || ansi.StringWidth(s) <= n {
 		return s
 	}
-	r := []rune(s)
-	return string(r[:n-1]) + "…"
+	return ansi.Truncate(s, n, "…")
 }
 
 func boolInt(b bool) int {
